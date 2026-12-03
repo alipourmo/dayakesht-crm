@@ -86,4 +86,4 @@ cron                یادآوری و پشتیبان زمان‌بندی‌شد�
 tests               تست منطق مرکزی
 ```
 
-مستندات تکمیلی: [نصب](docs/INSTALL.md)، [معماری](docs/ARCHITECTURE.md)، [ERD](docs/ERD.md)، [حسابداری](docs/ACCOUNTING.md)، [امنیت](docs/SECURITY.md)، [راهنمای کاربر](docs/USER_GUIDE.md).
+مستندات تکمیلی: [نصب cPanel گام‌به‌گام](docs/DEPLOY-CPANEL.md)، [نصب](docs/INSTALL.md)، [معماری](docs/ARCHITECTURE.md)، [ERD](docs/ERD.md)، [حسابداری](docs/ACCOUNTING.md)، [امنیت](docs/SECURITY.md)، [راهنمای کاربر](docs/USER_GUIDE.md).
