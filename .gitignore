@@ -1,0 +1,17 @@
+/vendor/
+/.env
+/storage/logs/*
+!/storage/logs/.gitkeep
+/storage/cache/*
+!/storage/cache/.gitkeep
+/storage/exports/*
+!/storage/exports/.gitkeep
+/storage/invoices/*
+!/storage/invoices/.gitkeep
+/storage/private-uploads/*
+!/storage/private-uploads/.gitkeep
+/storage/.installed
+/.phpunit.result.cache
+/.idea/
+/.vscode/
+.DS_Store

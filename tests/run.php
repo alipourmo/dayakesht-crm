@@ -1,0 +1,100 @@
+<?php
+declare(strict_types=1);
+$basePath = dirname(__DIR__);
+require $basePath . '/app/Core/helpers.php';
+spl_autoload_register(function (string $class) use ($basePath): void {
+    $prefix = 'Dayakesht\\';
+    if (str_starts_with($class, $prefix)) {
+        $file = $basePath . '/app/' . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+        if (is_file($file)) require $file;
+    }
+});
+
+use Dayakesht\Core\Jalali;
+use Dayakesht\Services\InvoiceService;
+
+$tests = 0;
+$failures = [];
+function test(string $name, callable $callback): void {
+    global $tests, $failures;
+    $tests++;
+    try { $callback(); echo "PASS: $name\n"; }
+    catch (Throwable $e) { $failures[] = [$name, $e->getMessage()]; echo "FAIL: $name — {$e->getMessage()}\n"; }
+}
+function assertSameValue(mixed $expected, mixed $actual, string $message = ''): void {
+    if ($expected !== $actual) {
+        throw new RuntimeException($message . ' expected=' . var_export($expected, true) . ' actual=' . var_export($actual, true));
+    }
+}
+function assertTrueValue(bool $value, string $message = ''): void {
+    if (!$value) throw new RuntimeException($message);
+}
+
+test('Gregorian to Jalali known dates', function () {
+    assertSameValue([1403, 1, 1], Jalali::toJalali(2024, 3, 20));
+    assertSameValue([1404, 1, 1], Jalali::toJalali(2025, 3, 21));
+    assertSameValue([1399, 12, 30], Jalali::toJalali(2021, 3, 20));
+    assertSameValue([1405, 9, 12], Jalali::toJalali(2026, 12, 3));
+});
+
+test('Jalali to Gregorian and leap years', function () {
+    assertSameValue([2024, 3, 20], Jalali::toGregorian(1403, 1, 1));
+    assertSameValue([2021, 3, 20], Jalali::toGregorian(1399, 12, 30));
+    assertTrueValue(Jalali::isLeap(1399));
+    assertTrueValue(Jalali::isLeap(1403));
+    assertTrueValue(!Jalali::isLeap(1402));
+    assertTrueValue(!Jalali::isLeap(1404));
+});
+
+test('Invalid Jalali dates rejected', function () {
+    assertSameValue(null, Jalali::parse('1403/13/01'));
+    assertSameValue(null, Jalali::parse('1402/12/30'));
+    assertSameValue(null, Jalali::parse('not-a-date'));
+    assertSameValue('2024-03-20 00:00:00', Jalali::parse('۱۴۰۳/۰۱/۰۱'));
+});
+
+test('Jalali round-trip for 2020-2030', function () {
+    $date = new DateTimeImmutable('2020-01-01');
+    $end = new DateTimeImmutable('2030-12-31');
+    while ($date <= $end) {
+        $gy = (int) $date->format('Y'); $gm = (int) $date->format('n'); $gd = (int) $date->format('j');
+        [$jy, $jm, $jd] = Jalali::toJalali($gy, $gm, $gd);
+        assertSameValue([$gy, $gm, $gd], Jalali::toGregorian($jy, $jm, $jd), $date->format('Y-m-d'));
+        $date = $date->modify('+1 day');
+    }
+});
+
+test('Money conversion uses Rial storage', function () {
+    assertSameValue(12340, to_rial('۱٬۲۳۴'));
+    assertSameValue(0, to_rial(''));
+    assertSameValue('1،234 تومان', money(12345));
+    assertSameValue(1234, (int) money_input(12345));
+});
+
+test('Invoice totals and historical cost snapshots', function () {
+    $service = new InvoiceService();
+    $result = $service->calculate([
+        ['quantity' => 2, 'unit_price' => 100000, 'discount' => 5000, 'cost_price' => 60000],
+        ['quantity' => 1.5, 'unit_price' => 200000, 'discount' => 0, 'cost_price' => 100000],
+    ], 10000, 20000, 0);
+    assertSameValue(195000, $result['items'][0]['line_total']);
+    assertSameValue(300000, $result['items'][1]['line_total']);
+    assertSameValue(495000, $result['subtotal']);
+    assertSameValue(270000, $result['costTotal']);
+    assertSameValue(505000, $result['grand']);
+});
+
+test('Invoice rejects invalid discount and zero total', function () {
+    $service = new InvoiceService();
+    $thrown = false;
+    try { $service->calculate([['quantity' => 1, 'unit_price' => 1000, 'discount' => 2000]], 0, 0, 0); }
+    catch (InvalidArgumentException) { $thrown = true; }
+    assertTrueValue($thrown, 'discount greater than row amount must fail');
+    $thrown = false;
+    try { $service->calculate([['quantity' => 1, 'unit_price' => 0, 'discount' => 0]], 0, 0, 0); }
+    catch (InvalidArgumentException) { $thrown = true; }
+    assertTrueValue($thrown, 'zero invoice must fail');
+});
+
+echo "\n{$tests} tests, " . count($failures) . " failure(s).\n";
+exit($failures ? 1 : 0);

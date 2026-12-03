@@ -1,0 +1,29 @@
+{
+  "name": "dayakesht/internal-panel",
+  "description": "سامانه مدیریت داخلی دایا‌کشت — PHP/MySQL",
+  "type": "project",
+  "require": {
+    "php": ">=8.2",
+    "ext-pdo": "*",
+    "ext-mbstring": "*",
+    "ext-json": "*",
+    "dompdf/dompdf": "^3.0",
+    "phpoffice/phpspreadsheet": "^2.1"
+  },
+  "autoload": {
+    "psr-4": {
+      "Dayakesht\\": "app/"
+    },
+    "files": [
+      "app/Core/helpers.php"
+    ]
+  },
+  "scripts": {
+    "test": "php tests/run.php",
+    "migrate": "php database/migrate.php"
+  },
+  "config": {
+    "optimize-autoloader": true,
+    "sort-packages": true
+  }
+}
