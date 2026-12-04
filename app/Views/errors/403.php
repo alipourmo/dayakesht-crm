@@ -1,0 +1,1 @@
+<div class="empty-state"><i class="bi bi-shield-lock"></i><h3>دسترسی غیرمجاز</h3><p>مجوز لازم برای انجام این عملیات را ندارید.</p><a class="btn btn-primary" href="<?= e(url('/')) ?>">بازگشت به داشبورد</a></div>

@@ -1,0 +1,1 @@
+<div class="empty-state"><i class="bi bi-arrow-repeat"></i><h3>نشست امنیتی منقضی شده</h3><p>لطفاً به صفحه قبل بازگردید و دوباره تلاش کنید.</p><a class="btn btn-primary" href="<?= e(url('login')) ?>">ورود مجدد</a></div>

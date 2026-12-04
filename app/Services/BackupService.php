@@ -1,0 +1,127 @@
+<?php
+namespace Dayakesht\Services;
+
+use Dayakesht\Core\App;
+use RuntimeException;
+
+final class BackupService
+{
+    private string $directory;
+
+    public function __construct()
+    {
+        $this->directory = dirname(__DIR__, 2) . '/storage/exports';
+    }
+
+    public function create(): string
+    {
+        $db = App::db();
+        if (!is_dir($this->directory)) {
+            mkdir($this->directory, 0750, true);
+        }
+        $filename = 'dayakesht-' . date('Ymd-His') . '-' . bin2hex(random_bytes(4)) . '.sql';
+        $path = $this->directory . '/' . $filename;
+        $handle = fopen($path, 'wb');
+        fwrite($handle, "-- DAYAKESHT BACKUP\n-- Created: " . date('c') . "\nSET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\n\n");
+        // SHOW TABLES has a dynamic column name; fetch values robustly.
+        $tables = array_map(fn($row) => array_values($row)[0], $db->select('SHOW TABLES'));
+        foreach ($tables as $table) {
+            $create = $db->one('SHOW CREATE TABLE `' . str_replace('`', '``', $table) . '`');
+            $createSql = array_values($create)[1];
+            fwrite($handle, "DROP TABLE IF EXISTS `$table`;\n$createSql;\n\n");
+            $generated = array_column($db->select("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND GENERATION_EXPRESSION <> ''", [$table]), 'COLUMN_NAME');
+            $stmt = $db->pdo()->query('SELECT * FROM `' . str_replace('`', '``', $table) . '`');
+            while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
+                foreach ($generated as $column) unset($row[$column]);
+                $columns = array_map(fn($column) => '`' . str_replace('`', '``', $column) . '`', array_keys($row));
+                $values = array_map(fn($value) => $value === null ? 'NULL' : $db->pdo()->quote((string) $value), array_values($row));
+                fwrite($handle, 'INSERT INTO `' . $table . '` (' . implode(',', $columns) . ') VALUES (' . implode(',', $values) . ");\n");
+            }
+            fwrite($handle, "\n");
+        }
+        fwrite($handle, "SET FOREIGN_KEY_CHECKS=1;\n");
+        fclose($handle);
+        chmod($path, 0640);
+        return $path;
+    }
+
+    public function restore(string $path, string $confirmation): string
+    {
+        if ($confirmation !== 'بازیابی') {
+            throw new RuntimeException('عبارت تأیید بازیابی صحیح نیست.');
+        }
+        $real = realpath($path);
+        $allowed = realpath($this->directory);
+        if (!$real || !$allowed || !str_starts_with($real, $allowed . DIRECTORY_SEPARATOR) || !is_file($real)) {
+            throw new RuntimeException('فایل پشتیبان معتبر نیست.');
+        }
+        $contents = file_get_contents($real);
+        if (!str_contains($contents, '-- DAYAKESHT BACKUP')) {
+            throw new RuntimeException('امضای فایل پشتیبان دایا‌کشت یافت نشد.');
+        }
+        $preRestore = $this->create();
+        $db = App::db();
+        $db->pdo()->exec('SET FOREIGN_KEY_CHECKS=0');
+        foreach ($this->splitSql($contents) as $statement) {
+            if (trim($statement) !== '') {
+                $db->pdo()->exec($statement);
+            }
+        }
+        $db->pdo()->exec('SET FOREIGN_KEY_CHECKS=1');
+        return $preRestore;
+    }
+
+    public function files(): array
+    {
+        $files = glob($this->directory . '/dayakesht-*.sql') ?: [];
+        usort($files, fn($a, $b) => filemtime($b) <=> filemtime($a));
+        return $files;
+    }
+
+    public function pathFor(string $basename): string
+    {
+        $path = $this->directory . '/' . basename($basename);
+        if (!is_file($path)) {
+            throw new RuntimeException('فایل یافت نشد.');
+        }
+        return $path;
+    }
+
+    private function splitSql(string $sql): array
+    {
+        $statements = [];
+        $buffer = '';
+        $quote = null;
+        $length = strlen($sql);
+        for ($i = 0; $i < $length; $i++) {
+            $char = $sql[$i];
+            if ($quote !== null) {
+                $buffer .= $char;
+                if ($char === '\\' && $i + 1 < $length) {
+                    $buffer .= $sql[++$i];
+                } elseif ($char === $quote) {
+                    if ($i + 1 < $length && $sql[$i + 1] === $quote) {
+                        $buffer .= $sql[++$i];
+                    } else {
+                        $quote = null;
+                    }
+                }
+                continue;
+            }
+            if ($char === "'" || $char === '"' || $char === '`') {
+                $quote = $char;
+                $buffer .= $char;
+            } elseif ($char === '-' && $i + 1 < $length && $sql[$i + 1] === '-') {
+                while ($i < $length && $sql[$i] !== "\n") $i++;
+                $buffer .= "\n";
+            } elseif ($char === ';') {
+                $statements[] = $buffer;
+                $buffer = '';
+            } else {
+                $buffer .= $char;
+            }
+        }
+        if (trim($buffer) !== '') $statements[] = $buffer;
+        return $statements;
+    }
+}
