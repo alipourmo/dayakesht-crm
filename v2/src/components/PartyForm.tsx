@@ -1,19 +1,8 @@
 "use client";
 
 import { useActionState } from "react";
-import { createParty, updateParty, PARTY_ROLES, type FormResult } from "@/actions/parties";
-
-const ROLE_LABELS: Record<string, string> = {
-  customer: "مشتری",
-  farmer: "کشاورز",
-  store: "فروشگاه",
-  distributor: "توزیع‌کننده",
-  supplier: "تأمین‌کننده",
-  sales_partner: "همکار فروش (پورسانتی)",
-  expert: "کارشناس/متخصص",
-  service_provider: "ارائه‌دهنده خدمات",
-  laboratory: "آزمایشگاه",
-};
+import { createParty, updateParty, type FormResult } from "@/actions/parties";
+import { PARTY_ROLES, PARTY_ROLE_LABELS } from "@/lib/partyRoles";
 
 interface PartyRow {
   id: number;
@@ -110,7 +99,7 @@ export default function PartyForm({
                 defaultChecked={selectedRoles.has(role)}
                 className="accent-brand"
               />
-              {ROLE_LABELS[role]}
+              {PARTY_ROLE_LABELS[role]}
             </label>
           ))}
         </div>

@@ -35,6 +35,7 @@ export async function createProduct(_prev: FormResult, formData: FormData): Prom
     .insert({
       code,
       name,
+      category_id: Number(formData.get("category_id")) || null,
       brand: String(formData.get("brand") ?? "").trim() || null,
       description: String(formData.get("description") ?? "").trim() || null,
       is_active: true,

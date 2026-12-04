@@ -2,6 +2,8 @@ import Link from "next/link";
 import { adminClient } from "@/lib/supabase/admin";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { faNumber } from "@/lib";
+import CsvImport from "@/components/CsvImport";
+import { importPartiesCsv } from "@/actions/import";
 
 export const dynamic = "force-dynamic";
 
@@ -49,15 +51,23 @@ export default async function PartiesPage({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-black text-brand">
           اشخاص <span className="text-sm font-bold text-slate-400">({faNumber(count ?? 0)})</span>
         </h1>
-        {hasPermission(user, "parties.create") && (
-          <Link href="/parties/new" className="btn-primary">
-            + شخص جدید
-          </Link>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <a href="/api/export/parties" className="btn-ghost">
+            خروجی CSV
+          </a>
+          {hasPermission(user, "parties.create") && (
+            <>
+              <CsvImport action={importPartiesCsv} label="ایمپورت CSV" />
+              <Link href="/parties/new" className="btn-primary">
+                + شخص جدید
+              </Link>
+            </>
+          )}
+        </div>
       </div>
 
       <form className="flex gap-2" method="get">

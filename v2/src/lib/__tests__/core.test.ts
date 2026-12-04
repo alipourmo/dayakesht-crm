@@ -59,7 +59,7 @@ test("money: تبدیل ارقام", () => {
 test("invoice: محاسبه جمع‌ها (پورت calculate)", () => {
   const calc = calculate(
     [
-      { title: "پسته", quantity: 2.5, unit_price: 1500000, discount: 100000 },
+      { title: "کود اوره", quantity: 2.5, unit_price: 1500000, discount: 100000 },
       { title: "بسته‌بندی", quantity: 10, unit_price: 50000, discount: 0 },
     ],
     100000,

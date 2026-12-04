@@ -4,22 +4,11 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { adminClient } from "@/lib/supabase/admin";
+import { PARTY_ROLES } from "@/lib/partyRoles";
 
 export interface FormResult {
   error?: string;
 }
-
-export const PARTY_ROLES = [
-  "customer",
-  "farmer",
-  "store",
-  "distributor",
-  "supplier",
-  "sales_partner",
-  "expert",
-  "service_provider",
-  "laboratory",
-] as const;
 
 function partyFields(formData: FormData) {
   return {

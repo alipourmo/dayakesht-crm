@@ -21,7 +21,7 @@ export default async function InvoicesPage({
 
   let query = admin
     .from("invoices")
-    .select("id, number, status, channel, grand_total, issue_date, created_at, party:parties(display_name)", {
+    .select("id, number, status, channel, grand_total, issue_date, created_at, party:parties!fk_invoice_party(display_name)", {
       count: "exact",
     })
     .order("id", { ascending: false })

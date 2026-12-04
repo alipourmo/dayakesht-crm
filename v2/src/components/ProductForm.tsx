@@ -4,7 +4,13 @@ import { useActionState } from "react";
 import { createProduct, type FormResult } from "@/actions/products";
 import { todayJalali } from "@/lib/jalali";
 
-export default function ProductForm({ units }: { units: { id: number; name: string }[] }) {
+export default function ProductForm({
+  units,
+  categories,
+}: {
+  units: { id: number; name: string }[];
+  categories: { id: number; name: string }[];
+}) {
   const [state, formAction, pending] = useActionState<FormResult, FormData>(createProduct, {});
 
   return (
@@ -14,16 +20,27 @@ export default function ProductForm({ units }: { units: { id: number; name: stri
       )}
       <div className="grid gap-3 md:grid-cols-2">
         <div>
-          <label className="label">نام محصول *</label>
-          <input name="name" required className="input" placeholder="پسته مغز" />
+          <label className="label">نام نهاده *</label>
+          <input name="name" required className="input" placeholder="کود اوره ۴۶٪" />
         </div>
         <div>
-          <label className="label">کد محصول *</label>
-          <input name="code" required className="input" dir="ltr" placeholder="PRD-001" />
+          <label className="label">کد نهاده *</label>
+          <input name="code" required className="input" dir="ltr" placeholder="FRT-001" />
+        </div>
+        <div>
+          <label className="label">دسته‌بندی</label>
+          <select name="category_id" className="input" defaultValue="">
+            <option value="">— بدون دسته —</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
         </div>
         <div>
           <label className="label">برند / تولیدکننده</label>
-          <input name="brand" className="input" />
+          <input name="brand" className="input" placeholder="کارخانه/برند" />
         </div>
         <div>
           <label className="label">واحد بسته‌بندی *</label>
@@ -38,19 +55,19 @@ export default function ProductForm({ units }: { units: { id: number; name: stri
         </div>
         <div>
           <label className="label">عنوان بسته/واریته *</label>
-          <input name="variant_title" required className="input" placeholder="بسته ۱ کیلویی" />
+          <input name="variant_title" required className="input" placeholder="کیسه ۵۰ کیلویی" />
         </div>
         <div>
           <label className="label">SKU *</label>
-          <input name="sku" required className="input" dir="ltr" placeholder="PST-1KG" />
+          <input name="sku" required className="input" dir="ltr" placeholder="UREA-50KG" />
         </div>
         <div>
           <label className="label">قیمت (تومان)</label>
-          <input name="price" className="input" inputMode="decimal" placeholder="۱۵۰۰۰۰۰" />
+          <input name="price" className="input" inputMode="decimal" placeholder="۲٬۵۰۰٬۰۰۰" />
         </div>
         <div>
           <label className="label">بهای تمام‌شده (تومان)</label>
-          <input name="cost" className="input" inputMode="decimal" placeholder="۱۲۰۰۰۰۰" />
+          <input name="cost" className="input" inputMode="decimal" placeholder="۲٬۰۰۰٬۰۰۰" />
         </div>
         <div>
           <label className="label">تاریخ اثر قیمت (شمسی)</label>
@@ -58,11 +75,11 @@ export default function ProductForm({ units }: { units: { id: number; name: stri
         </div>
         <div className="md:col-span-2">
           <label className="label">توضیحات</label>
-          <textarea name="description" rows={2} className="input" />
+          <textarea name="description" rows={2} className="input" placeholder="شرح فنی، درصد مواد مؤثر، مصرف و…" />
         </div>
       </div>
       <button type="submit" disabled={pending} className="btn-primary">
-        {pending ? "در حال ثبت…" : "ثبت محصول و بسته‌بندی"}
+        {pending ? "در حال ثبت…" : "ثبت نهاده و بسته‌بندی"}
       </button>
     </form>
   );

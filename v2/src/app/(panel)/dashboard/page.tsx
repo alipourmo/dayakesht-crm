@@ -16,7 +16,7 @@ export default async function DashboardPage() {
   const [{ data: recentInvoices }, { data: recentPayments }] = await Promise.all([
     admin
       .from("invoices")
-      .select("id, number, status, channel, grand_total, issue_date, created_at, party:parties(display_name)")
+      .select("id, number, status, channel, grand_total, issue_date, created_at, party:parties!fk_invoice_party(display_name)")
       .order("id", { ascending: false })
       .limit(8),
     admin
@@ -31,7 +31,7 @@ export default async function DashboardPage() {
     { label: "مطالبات باز", value: money(stats.receivable ?? 0), href: "/invoices" },
     { label: "فروش این ماه", value: money(stats.month_sales ?? 0), href: "/invoices" },
     { label: "اشخاص فعال", value: faNumber(stats.parties ?? 0), href: "/parties" },
-    { label: "محصولات فعال", value: faNumber(stats.products ?? 0), href: "/products" },
+    { label: "نهاده‌های فعال", value: faNumber(stats.products ?? 0), href: "/products" },
     { label: "فاکتورهای باز", value: faNumber(stats.invoices_open ?? 0), href: "/invoices" },
     { label: "پیش‌نویس‌ها", value: faNumber(stats.invoices_draft ?? 0), href: "/invoices" },
     { label: "چک‌های در جریان", value: faNumber(stats.checks_pending ?? 0), href: "/payments" },

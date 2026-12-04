@@ -23,8 +23,8 @@ export default async function InvoiceDetailPage({
     .from("invoices")
     .select(
       `*,
-       party:parties(id, display_name),
-       partner:parties!invoices_partner_id_fkey(id, display_name),
+       party:parties!fk_invoice_party(id, display_name),
+       partner:parties!fk_invoice_partner(id, display_name),
        invoice_items(*, variant:product_variants(id, sku, product:products(name)))`
     )
     .eq("id", invoiceId)

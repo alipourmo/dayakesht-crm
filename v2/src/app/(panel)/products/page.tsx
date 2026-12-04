@@ -2,6 +2,8 @@ import { adminClient } from "@/lib/supabase/admin";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { money, faNumber } from "@/lib";
 import ProductForm from "@/components/ProductForm";
+import CsvImport from "@/components/CsvImport";
+import { importProductsCsv } from "@/actions/import";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +20,7 @@ export default async function ProductsPage({
   let query = admin
     .from("products")
     .select(
-      "id, code, name, brand, is_active, product_variants(id, sku, title, unit:units(name), prices:product_prices(price, starts_on))",
+      "id, code, name, brand, is_active, category:product_categories(name), product_variants(id, sku, title, unit:units(name), prices:product_prices(price, starts_on))",
       { count: "exact" }
     )
     .order("id", { ascending: false })
@@ -37,12 +39,26 @@ export default async function ProductsPage({
     return sorted[0].price;
   };
 
+  // embed تک‌به‌چند در زمان اجرا object است؛ بدون تایپ‌های تولیدی TS آرایه می‌بیند.
+  const categoryName = (c: unknown): string | undefined => {
+    if (Array.isArray(c)) return (c[0] as { name?: string } | undefined)?.name;
+    return (c as { name?: string } | null | undefined)?.name;
+  };
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-black text-brand">
-          محصولات <span className="text-sm font-bold text-slate-400">({faNumber(count ?? 0)})</span>
+          نهاده‌ها <span className="text-sm font-bold text-slate-400">({faNumber(count ?? 0)})</span>
         </h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <a href="/api/export/products" className="btn-ghost">
+            خروجی CSV
+          </a>
+          {hasPermission(user, "products.manage") && (
+            <CsvImport action={importProductsCsv} label="ایمپورت CSV" />
+          )}
+        </div>
       </div>
 
       <form className="flex gap-2" method="get">
@@ -55,7 +71,7 @@ export default async function ProductsPage({
           <thead className="bg-slate-50">
             <tr>
               <th className="th">کد</th>
-              <th className="th">نام</th>
+              <th className="th">نام / دسته</th>
               <th className="th">بسته‌بندی‌ها</th>
               <th className="th">قیمت جاری (تومان)</th>
             </tr>
@@ -66,7 +82,9 @@ export default async function ProductsPage({
                 <td className="td font-mono text-xs" dir="ltr">{p.code}</td>
                 <td className="td">
                   <div className="font-bold">{p.name}</div>
-                  {p.brand && <div className="text-xs text-slate-400">{p.brand}</div>}
+                  <div className="text-xs text-slate-400">
+                    {[categoryName(p.category), p.brand].filter(Boolean).join(" · ") || "—"}
+                  </div>
                 </td>
                 <td className="td text-xs text-slate-600">
                   {(p.product_variants ?? []).map((v) => (
@@ -87,7 +105,7 @@ export default async function ProductsPage({
             {(data ?? []).length === 0 && (
               <tr>
                 <td colSpan={4} className="td py-8 text-center text-slate-400">
-                  محصولی ثبت نشده است
+                  نهاده‌ای ثبت نشده است
                 </td>
               </tr>
             )}
@@ -98,8 +116,8 @@ export default async function ProductsPage({
       {hasPermission(user, "products.manage") && (
         <div className="grid gap-6 lg:grid-cols-3">
           <div className="lg:col-span-2">
-            <h2 className="mb-3 text-sm font-black text-slate-700">محصول جدید</h2>
-            <ProductForm units={units ?? []} />
+            <h2 className="mb-3 text-sm font-black text-slate-700">نهاده جدید</h2>
+            <ProductForm units={units ?? []} categories={categories ?? []} />
           </div>
           <div>
             <h2 className="mb-3 text-sm font-black text-slate-700">دسته‌بندی‌ها</h2>

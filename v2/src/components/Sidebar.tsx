@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 const NAV = [
   { href: "/dashboard", label: "داشبورد", perm: "dashboard.view", icon: "▦" },
   { href: "/parties", label: "اشخاص", perm: "parties.view", icon: "◉" },
-  { href: "/products", label: "محصولات", perm: "products.view", icon: "⬡" },
+  { href: "/products", label: "نهاده‌ها", perm: "products.view", icon: "⬡" },
   { href: "/invoices", label: "فاکتورها", perm: "invoices.view", icon: "▤" },
   { href: "/payments", label: "دریافت و پرداخت", perm: "payments.view", icon: "◆" },
   { href: "/journal", label: "دفتر حساب", perm: "accounting.view", icon: "≡" },
