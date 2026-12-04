@@ -1,0 +1,109 @@
+import { notFound, redirect } from "next/navigation";
+import { adminClient } from "@/lib/supabase/admin";
+import { requireUser, hasPermission } from "@/lib/auth";
+import InvoiceForm from "@/components/InvoiceForm";
+import { moneyInput } from "@/lib";
+import { formatJalali, parseJalaliInput } from "@/lib/jalali";
+
+export const dynamic = "force-dynamic";
+
+export default async function EditInvoicePage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const user = await requireUser();
+  if (!hasPermission(user, "invoices.create")) redirect("/invoices");
+  const { id } = await params;
+  const invoiceId = Number(id);
+  if (!invoiceId) notFound();
+
+  const admin = adminClient();
+  const { data: inv } = await admin
+    .from("invoices")
+    .select("*, invoice_items(*)")
+    .eq("id", invoiceId)
+    .maybeSingle();
+  if (!inv) notFound();
+  if (inv.status !== "draft") redirect(`/invoices/${invoiceId}`);
+
+  const [{ data: parties }, { data: partners }, { data: variants }] = await Promise.all([
+    admin.from("parties").select("id, display_name").eq("is_active", true).order("display_name").limit(500),
+    admin
+      .from("party_roles")
+      .select("party:parties!inner(id, display_name, is_active)")
+      .eq("role_code", "sales_partner")
+      .order("id"),
+    admin
+      .from("product_variants")
+      .select(
+        "id, title, is_active, product:products!inner(name, is_active), unit:units!inner(name), prices:product_prices(price, starts_on)"
+      )
+      .eq("is_active", true)
+      .eq("products.is_active", true)
+      .order("id")
+      .limit(500),
+  ]);
+
+  const optionVariants = (variants ?? []).map((v) => ({
+    id: v.id,
+    title: v.title,
+    product_name: (v as unknown as { product: { name: string } }).product.name,
+    unit_name: (v as unknown as { unit: { name: string } }).unit.name,
+    price: null as number | null,
+  }));
+
+  const rawPartners = (partners ?? []) as unknown as {
+    party: { id: number; display_name: string; is_active: boolean } | null;
+  }[];
+  const optionPartners = Array.from(
+    new Map(
+      rawPartners
+        .map((p) => p.party)
+        .filter((p): p is { id: number; display_name: string; is_active: boolean } => !!p && p.is_active)
+        .map((p) => [p.id, p])
+    ).values()
+  );
+
+  const items = (inv.invoice_items ?? []).sort(
+    (a: { sort_order: number }, b: { sort_order: number }) => a.sort_order - b.sort_order
+  );
+
+  return (
+    <div className="space-y-4">
+      <h1 className="text-xl font-black text-brand">ویرایش پیش‌نویس فاکتور #{invoiceId}</h1>
+      <InvoiceForm
+        invoiceId={invoiceId}
+        parties={(parties ?? []) as { id: number; display_name: string }[]}
+        partners={optionPartners}
+        variants={optionVariants}
+        initial={{
+          party_id: inv.party_id,
+          channel: inv.channel,
+          partner_id: inv.partner_id,
+          issue_date: inv.issue_date ? formatJalali(inv.issue_date) : null,
+          due_date: inv.due_date ? formatJalali(inv.due_date) : null,
+          notes: inv.notes ?? "",
+          discount: moneyInput(inv.discount_total),
+          shipping: moneyInput(inv.shipping_cost),
+          other: moneyInput(inv.other_cost),
+          lines: items.map(
+            (item: {
+              variant_id: number | null;
+              title: string;
+              quantity: number;
+              unit_price: number;
+              discount: number;
+            }) => ({
+              variant_id: item.variant_id ? String(item.variant_id) : "",
+              title: item.title,
+              qty: String(item.quantity),
+              price: moneyInput(item.unit_price),
+              discount: moneyInput(item.discount),
+            })
+          ),
+        }}
+      />
+    </div>
+  );
+}
