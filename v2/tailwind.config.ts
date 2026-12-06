@@ -12,7 +12,7 @@ const config: Config = {
         },
       },
       fontFamily: {
-        sans: ["Tahoma", "Vazirmatn", "Segoe UI", "Arial", "sans-serif"],
+        sans: ["Peydafanum", "Tahoma", "Segoe UI", "Arial", "sans-serif"],
       },
     },
   },

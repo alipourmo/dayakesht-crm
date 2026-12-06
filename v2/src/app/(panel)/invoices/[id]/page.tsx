@@ -72,7 +72,23 @@ export default async function InvoiceDetailPage({
             <span className={`badge ${channel.className}`}>{channel.label}</span>
           </div>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <a
+            href={`/invoices/${inv.id}/print?size=a4`}
+            target="_blank"
+            rel="noopener"
+            className="btn-ghost"
+          >
+            خروجی PDF — A4
+          </a>
+          <a
+            href={`/invoices/${inv.id}/print?size=a5`}
+            target="_blank"
+            rel="noopener"
+            className="btn-ghost"
+          >
+            خروجی PDF — A5
+          </a>
           {inv.status === "draft" && hasPermission(user, "invoices.create") && (
             <Link href={`/invoices/${inv.id}/edit`} className="btn-ghost">
               ویرایش پیش‌نویس
