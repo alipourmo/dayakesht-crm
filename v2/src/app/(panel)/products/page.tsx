@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { adminClient } from "@/lib/supabase/admin";
 import { requireUser, hasPermission } from "@/lib/auth";
 import { money, faNumber } from "@/lib";
@@ -74,6 +75,7 @@ export default async function ProductsPage({
               <th className="th">نام / دسته</th>
               <th className="th">بسته‌بندی‌ها</th>
               <th className="th">قیمت جاری (تومان)</th>
+              <th className="th"> </th>
             </tr>
           </thead>
           <tbody>
@@ -100,11 +102,21 @@ export default async function ProductsPage({
                     </div>
                   ))}
                 </td>
+                <td className="td text-left">
+                  {hasPermission(user, "products.manage") && (
+                    <Link
+                      href={`/products/${p.id}/edit`}
+                      className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-600 hover:border-brand hover:text-brand"
+                    >
+                      ویرایش
+                    </Link>
+                  )}
+                </td>
               </tr>
             ))}
             {(data ?? []).length === 0 && (
               <tr>
-                <td colSpan={4} className="td py-8 text-center text-slate-400">
+                <td colSpan={5} className="td py-8 text-center text-slate-400">
                   نهاده‌ای ثبت نشده است
                 </td>
               </tr>
