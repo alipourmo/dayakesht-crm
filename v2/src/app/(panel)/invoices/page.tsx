@@ -71,6 +71,7 @@ export default async function InvoicesPage({
               <th className="th">کانال</th>
               <th className="th">مبلغ (تومان)</th>
               <th className="th">وضعیت</th>
+              <th className="th"> </th>
             </tr>
           </thead>
           <tbody>
@@ -97,12 +98,22 @@ export default async function InvoicesPage({
                   <td className="td">
                     <span className={`badge ${badge.className}`}>{badge.label}</span>
                   </td>
+                  <td className="td text-left">
+                    {inv.status === "draft" && hasPermission(user, "invoices.create") && (
+                      <Link
+                        href={`/invoices/${inv.id}/edit`}
+                        className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-600 hover:border-brand hover:text-brand"
+                      >
+                        ویرایش
+                      </Link>
+                    )}
+                  </td>
                 </tr>
               );
             })}
             {(data ?? []).length === 0 && (
               <tr>
-                <td colSpan={6} className="td py-8 text-center text-slate-400">
+                <td colSpan={7} className="td py-8 text-center text-slate-400">
                   فاکتوری یافت نشد
                 </td>
               </tr>

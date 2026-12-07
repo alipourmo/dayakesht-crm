@@ -37,7 +37,7 @@ export default async function EditInvoicePage({
     admin
       .from("product_variants")
       .select(
-        "id, title, is_active, product:products!inner(name, is_active), unit:units!inner(name), prices:product_prices(price, starts_on)"
+        "id, title, is_active, product:products!inner(name, is_active), unit:units!inner(name), prices:product_prices(price, starts_on, list:price_lists(code))"
       )
       .eq("is_active", true)
       .eq("products.is_active", true)
@@ -45,13 +45,20 @@ export default async function EditInvoicePage({
       .limit(500),
   ]);
 
-  const optionVariants = (variants ?? []).map((v) => ({
-    id: v.id,
-    title: v.title,
-    product_name: (v as unknown as { product: { name: string } }).product.name,
-    unit_name: (v as unknown as { unit: { name: string } }).unit.name,
-    price: null as number | null,
-  }));
+  const optionVariants = (variants ?? []).map((v) => {
+    const prices = ((v as unknown as {
+      prices: { price: number; starts_on: string; list: { code: string } | null }[];
+    }).prices ?? [])
+      .filter((p) => !p.list || p.list.code === "consumer")
+      .sort((a, b) => (a.starts_on < b.starts_on ? 1 : -1));
+    return {
+      id: v.id,
+      title: v.title,
+      product_name: (v as unknown as { product: { name: string } }).product.name,
+      unit_name: (v as unknown as { unit: { name: string } }).unit.name,
+      price: prices[0]?.price ?? null,
+    };
+  });
 
   const rawPartners = (partners ?? []) as unknown as {
     party: { id: number; display_name: string; is_active: boolean } | null;
@@ -71,7 +78,9 @@ export default async function EditInvoicePage({
 
   return (
     <div className="space-y-4">
-      <h1 className="text-xl font-black text-brand">ویرایش پیش‌نویس فاکتور #{invoiceId}</h1>
+      <h1 className="text-xl font-black text-brand">
+        ویرایش پیش‌نویس فاکتور {(inv as { number: string | null }).number ?? `#${invoiceId}`}
+      </h1>
       <InvoiceForm
         invoiceId={invoiceId}
         parties={(parties ?? []) as { id: number; display_name: string }[]}

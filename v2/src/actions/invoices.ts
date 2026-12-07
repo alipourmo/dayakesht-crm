@@ -108,6 +108,8 @@ export async function updateInvoice(_prev: FormResult, formData: FormData): Prom
   if (channelError) return { error: channelError };
 
   const lines = parseLines(formData);
+  if (lines.length === 0) return { error: "حداقل یک قلم فاکتور وارد کنید." };
+
   const admin = adminClient();
   const { error } = await admin.rpc("update_invoice_draft", {
     p_invoice_id: id,

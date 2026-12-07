@@ -28,7 +28,7 @@ export default async function NewInvoicePage() {
     admin
       .from("product_variants")
       .select(
-        "id, title, is_active, product:products!inner(name, is_active), unit:units!inner(name), prices:product_prices(price, starts_on)"
+        "id, title, is_active, product:products!inner(name, is_active), unit:units!inner(name), prices:product_prices(price, starts_on, list:price_lists(code))"
       )
       .eq("is_active", true)
       .eq("products.is_active", true)
@@ -36,11 +36,11 @@ export default async function NewInvoicePage() {
       .limit(500),
   ]);
 
-  const consumerList = await admin.from("price_lists").select("id").eq("code", "consumer").single();
-
   const optionVariants = (variants ?? []).map((v) => {
-    const prices = ((v as unknown as { prices: { price: number; starts_on: string }[] }).prices ?? [])
-      .filter(() => consumerList.data)
+    const prices = ((v as unknown as {
+      prices: { price: number; starts_on: string; list: { code: string } | null }[];
+    }).prices ?? [])
+      .filter((p) => !p.list || p.list.code === "consumer")
       .sort((a, b) => (a.starts_on < b.starts_on ? 1 : -1));
     return {
       id: v.id,
