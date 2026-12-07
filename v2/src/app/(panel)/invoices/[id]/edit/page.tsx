@@ -13,7 +13,6 @@ export default async function EditInvoicePage({
   params: Promise<{ id: string }>;
 }) {
   const user = await requireUser();
-  if (!hasPermission(user, "invoices.create")) redirect("/invoices");
   const { id } = await params;
   const invoiceId = Number(id);
   if (!invoiceId) notFound();
@@ -25,7 +24,14 @@ export default async function EditInvoicePage({
     .eq("id", invoiceId)
     .maybeSingle();
   if (!inv) notFound();
-  if (inv.status !== "draft") redirect(`/invoices/${invoiceId}`);
+
+  const status = String(inv.status);
+  const isDraft = status === "draft";
+  const isIssued = ["issued", "partial", "paid"].includes(status);
+  if (!isDraft && !isIssued) redirect(`/invoices/${invoiceId}`);
+  // پیش‌نویس با مجوز ایجاد؛ صادرشده با مجوز صدور (بازنشر سند حسابداری)
+  if (isDraft && !hasPermission(user, "invoices.create")) redirect("/invoices");
+  if (isIssued && !hasPermission(user, "invoices.issue")) redirect(`/invoices/${invoiceId}`);
 
   const [{ data: parties }, { data: partners }, { data: variants }] = await Promise.all([
     admin.from("parties").select("id, display_name").eq("is_active", true).order("display_name").limit(500),
@@ -76,13 +82,24 @@ export default async function EditInvoicePage({
     (a: { sort_order: number }, b: { sort_order: number }) => a.sort_order - b.sort_order
   );
 
+  const invNumber = (inv as { number: string | null }).number ?? `#${invoiceId}`;
+
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-black text-brand">
-        ویرایش پیش‌نویس فاکتور {(inv as { number: string | null }).number ?? `#${invoiceId}`}
+        {isDraft ? "ویرایش پیش‌نویس فاکتور " : "ویرایش فاکتور "}
+        {invNumber}
       </h1>
+      {!isDraft && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-bold leading-6 text-amber-900">
+          این فاکتور صادر شده است. با ذخیره، سند حسابداری قبلی به‌صورت خودکار معکوس و سند جدید با
+          مبالغ تازه ثبت می‌شود (هر دو در تاریخچه و دفتر باقی می‌مانند). دریافت‌های ثبت‌شده حفظ
+          می‌شوند و مبلغ جدید نمی‌تواند از آن‌ها کمتر باشد.
+        </p>
+      )}
       <InvoiceForm
         invoiceId={invoiceId}
+        issued={!isDraft}
         parties={(parties ?? []) as { id: number; display_name: string }[]}
         partners={optionPartners}
         variants={optionVariants}

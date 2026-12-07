@@ -31,12 +31,15 @@ export default function InvoiceForm({
   partners,
   variants,
   invoiceId,
+  issued,
   initial,
 }: {
   parties: OptionParty[];
   partners: OptionParty[];
   variants: OptionVariant[];
   invoiceId?: number;
+  /** فاکتور صادرشده → ذخیره = معکوس سند قبلی + ثبت سند جدید */
+  issued?: boolean;
   initial?: {
     party_id: number;
     channel: string;
@@ -244,7 +247,13 @@ export default function InvoiceForm({
       </div>
 
       <button type="submit" disabled={pending} className="btn-primary">
-        {pending ? "در حال ذخیره…" : invoiceId ? "ذخیره پیش‌نویس" : "ایجاد پیش‌نویس فاکتور"}
+        {pending
+          ? "در حال ذخیره…"
+          : issued
+            ? "ذخیره تغییرات و ثبت سند جدید"
+            : invoiceId
+              ? "ذخیره پیش‌نویس"
+              : "ایجاد پیش‌نویس فاکتور"}
       </button>
     </form>
   );

@@ -99,10 +99,26 @@ export async function createInvoice(_prev: FormResult, formData: FormData): Prom
 
 export async function updateInvoice(_prev: FormResult, formData: FormData): Promise<FormResult> {
   const user = await requireUser();
-  if (!hasPermission(user, "invoices.create")) return { error: "شما مجوز ویرایش فاکتور ندارید." };
 
   const id = Number(formData.get("id"));
   if (!id) return { error: "فاکتور انتخاب نشده." };
+
+  const admin = adminClient();
+  const { data: existing } = await admin.from("invoices").select("status").eq("id", id).maybeSingle();
+  if (!existing) return { error: "فاکتور یافت نشد." };
+  const status = String(existing.status);
+  const isDraft = status === "draft";
+  const isIssued = ["issued", "partial", "paid"].includes(status);
+  if (!isDraft && !isIssued) return { error: "فاکتور لغوشده قابل ویرایش نیست." };
+
+  // پیش‌نویس: مجوز ایجاد؛ صادرشده: مجوز صدور (چون سند حسابداری بازنشر می‌شود)
+  if (isDraft && !hasPermission(user, "invoices.create")) {
+    return { error: "شما مجوز ویرایش فاکتور ندارید." };
+  }
+  if (isIssued && !hasPermission(user, "invoices.issue")) {
+    return { error: "ویرایش فاکتور صادرشده نیازمند مجوز «صدور و لغو فاکتور» است." };
+  }
+
   const fields = invoiceFields(formData);
   const channelError = validateChannel(fields);
   if (channelError) return { error: channelError };
@@ -110,8 +126,7 @@ export async function updateInvoice(_prev: FormResult, formData: FormData): Prom
   const lines = parseLines(formData);
   if (lines.length === 0) return { error: "حداقل یک قلم فاکتور وارد کنید." };
 
-  const admin = adminClient();
-  const { error } = await admin.rpc("update_invoice_draft", {
+  const { error } = await admin.rpc(isDraft ? "update_invoice_draft" : "update_issued_invoice", {
     p_invoice_id: id,
     p_party_id: fields.party_id,
     p_channel: fields.channel,

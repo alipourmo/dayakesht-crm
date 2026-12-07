@@ -94,6 +94,11 @@ export default async function InvoiceDetailPage({
               ویرایش پیش‌نویس
             </Link>
           )}
+          {["issued", "partial", "paid"].includes(inv.status) && hasPermission(user, "invoices.issue") && (
+            <Link href={`/invoices/${inv.id}/edit`} className="btn-ghost">
+              ویرایش فاکتور
+            </Link>
+          )}
           {inv.status === "draft" && hasPermission(user, "invoices.issue") && (
             <form action={issueInvoice}>
               <input type="hidden" name="id" value={inv.id} />

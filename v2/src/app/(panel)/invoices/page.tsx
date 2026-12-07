@@ -99,7 +99,9 @@ export default async function InvoicesPage({
                     <span className={`badge ${badge.className}`}>{badge.label}</span>
                   </td>
                   <td className="td text-left">
-                    {inv.status === "draft" && hasPermission(user, "invoices.create") && (
+                    {((inv.status === "draft" && hasPermission(user, "invoices.create")) ||
+                      (["issued", "partial", "paid"].includes(inv.status) &&
+                        hasPermission(user, "invoices.issue"))) && (
                       <Link
                         href={`/invoices/${inv.id}/edit`}
                         className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-bold text-slate-600 hover:border-brand hover:text-brand"
