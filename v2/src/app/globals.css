@@ -1,0 +1,134 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ===== فونت Peydafanum — مراتب سه‌سطحی =====
+   Regular (400) → متن و توضیحات
+   Bold    (700) → برچسب‌ها، دکمه‌ها، سرستون‌ها، تاکید
+   Black   (900) → عناوین، اعداد شاخص، لوگو */
+@font-face {
+  font-family: "Peydafanum";
+  src: url("/assets/fonts/PEYDAFANUM-REGULAR.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Peydafanum";
+  src: url("/assets/fonts/PEYDAFANUM-BOLD.ttf") format("truetype");
+  font-weight: 500 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Peydafanum";
+  src: url("/assets/fonts/PEYDAFANUM-BLACK.ttf") format("truetype");
+  font-weight: 800 1000;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body {
+  direction: rtl;
+}
+
+body {
+  @apply bg-slate-50 text-slate-800 antialiased;
+  font-family: "Peydafanum", Tahoma, "Segoe UI", Arial, sans-serif;
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-1 rounded-lg px-4 py-2 text-sm font-bold transition disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply btn bg-brand text-white hover:bg-brand-dark;
+  }
+  .btn-light {
+    @apply btn bg-brand-light text-brand-dark hover:brightness-95;
+  }
+  .btn-ghost {
+    @apply btn border border-slate-300 bg-white text-slate-700 hover:bg-slate-50;
+  }
+  .btn-danger {
+    @apply btn bg-red-700 text-white hover:bg-red-800;
+  }
+  .card {
+    @apply rounded-xl border border-slate-200 bg-white p-5 shadow-sm;
+  }
+  .input {
+    @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/20;
+  }
+  .label {
+    @apply mb-1 block text-xs font-bold text-slate-600;
+  }
+  .th {
+    @apply px-3 py-2 text-right text-xs font-bold text-slate-500;
+  }
+  .td {
+    @apply px-3 py-2 text-sm;
+  }
+}
+
+.badge {
+  @apply inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold;
+}
+
+/* ===== کاغذ فاکتور (پیش‌نمایش A4/A5 روی صفحه) ===== */
+.invoice-sheet {
+  width: 210mm;
+  min-height: 296mm;
+  margin: 24px auto;
+  padding: 14mm;
+  background: #fff;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 0.15);
+  color: #1e293b;
+}
+.invoice-sheet-a5 {
+  width: 148mm;
+  min-height: 209mm;
+  padding: 10mm;
+  font-size: 12px;
+}
+.invoice-sheet table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.invoice-sheet th,
+.invoice-sheet td {
+  border: 1px solid #cbd5e1;
+  padding: 6px 8px;
+  text-align: right;
+}
+.invoice-sheet-a5 th,
+.invoice-sheet-a5 td {
+  padding: 4px 5px;
+}
+.invoice-sheet thead th {
+  background: #f1f5f9;
+  color: #093530; /* رنگ متن همیشه چاپ می‌شود؛ پسزمینه صرفاً تزئینی */
+  font-weight: 900;
+}
+
+/* ===== چاپ / ذخیره PDF ===== */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #fff !important;
+  }
+  .invoice-sheet,
+  .invoice-sheet-a5 {
+    width: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+  }
+}
