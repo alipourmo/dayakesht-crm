@@ -7,6 +7,7 @@ use Dayakesht\Services\ConsultationAttachmentService;
 use Dayakesht\Services\ConsultationTimelineService;
 use Dayakesht\Services\ConsultationSampleService;
 use Dayakesht\Services\LaboratoryRequestService;
+use Dayakesht\Services\LaboratoryResultService;
 use Dayakesht\Services\AttachmentUploadException;
 use InvalidArgumentException;
 
@@ -39,6 +40,16 @@ final class ConsultationController extends Controller
             $this->fail($e->getMessage(), 'consultations/create');
         }
         $this->success('پرونده مشاوره ثبت شد.', 'consultations/' . $id);
+    }
+
+    public function createLabResult(int $id): void
+    {
+        try {
+            (new LaboratoryResultService())->create($id, $_POST['laboratory_request_id'] ?? null, (string) ($_POST['entry_type'] ?? ''), $_POST['corrects_result_id'] ?? null, (string) ($_POST['reported_on'] ?? ''), (string) ($_POST['result_text'] ?? ''));
+        } catch (InvalidArgumentException|\DomainException $e) {
+            $this->fail($e->getMessage(), 'consultations/' . $id);
+        }
+        $this->success('نتیجه یا اصلاحیه ثبت شد.', 'consultations/' . $id);
     }
 
     public function createLabRequest(int $id): void
@@ -159,6 +170,7 @@ final class ConsultationController extends Controller
         if ($labRequests !== null && \Dayakesht\Core\Auth::can('lab_requests.create')) {
             $laboratories = $this->db()->select("SELECT p.id, p.display_name FROM parties p JOIN party_roles pr ON pr.party_id = p.id AND pr.role_code = 'laboratory' WHERE p.is_active = 1 ORDER BY p.display_name");
         }
-        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes, 'followups' => $followups, 'attachments' => $attachments, 'timeline' => $timeline, 'samples' => $samples, 'labRequests' => $labRequests, 'laboratories' => $laboratories]);
+        $labResults = $labRequests !== null && \Dayakesht\Core\Auth::can('lab_results.view') ? (new LaboratoryResultService())->listForCase($id) : null;
+        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes, 'followups' => $followups, 'attachments' => $attachments, 'timeline' => $timeline, 'samples' => $samples, 'labRequests' => $labRequests, 'laboratories' => $laboratories, 'labResults' => $labResults]);
     }
 }

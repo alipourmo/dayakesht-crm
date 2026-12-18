@@ -7,7 +7,7 @@ $tag = bin2hex(random_bytes(8));
 $password = bin2hex(random_bytes(16));
 $users = [];
 $db->execute('INSERT IGNORE INTO permissions (code, name, module) VALUES (?, ?, ?)', ['notifications.view', 'Notifications', 'notifications']);
-foreach (['allowed' => ['consultations.view', 'consultations.upload'], 'denied' => ['consultations.upload', 'notifications.view'], 'internal' => ['consultations.view', 'consultations.view_internal_notes'], 'sample' => ['consultations.view', 'samples.view', 'samples.create', 'lab_requests.view', 'lab_requests.create']] as $name => $permissions) {
+foreach (['allowed' => ['consultations.view', 'consultations.upload'], 'denied' => ['consultations.upload', 'notifications.view'], 'internal' => ['consultations.view', 'consultations.view_internal_notes'], 'sample' => ['consultations.view', 'samples.view', 'samples.create', 'lab_requests.view', 'lab_requests.create', 'lab_results.view', 'lab_results.create'], 'lab_only' => ['consultations.view', 'samples.view', 'lab_requests.view']] as $name => $permissions) {
     $user = $db->insert('users', ['name' => 'HTTP test', 'username' => 'http_' . $name . '_' . $tag, 'password_hash' => password_hash($password, PASSWORD_DEFAULT), 'created_at' => now()]);
     $role = $db->insert('roles', ['code' => 'http_' . $name . '_' . $tag, 'name' => 'HTTP test', 'created_at' => now()]);
     $db->insert('user_roles', ['user_id' => $user, 'role_id' => $role]);

@@ -96,6 +96,28 @@ try {
     if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'lab_request')) !== 0) throw new RuntimeException('Laboratory timeline event leaked');
     try { $labService->listForCase($id); throw new RuntimeException('Revoked lab access retained'); } catch (DomainException $e) { /* expected */ }
     $grant('lab_requests.view');
+    $resultService = new \Dayakesht\Services\LaboratoryResultService();
+    try { $resultService->listForCase($id); throw new RuntimeException('Result visible without permission'); } catch (DomainException $e) { /* expected */ }
+    $grant('lab_results.create');
+    try { $resultService->create($id, $labRequestId, 'result', null, '1403/01/01', 'Test'); throw new RuntimeException('Result create without view accepted'); } catch (DomainException $e) { /* expected */ }
+    $grant('lab_results.view');
+    foreach ([['invalid', null, '1403/01/01', 'Text'], ['result', 1, '1403/01/01', 'Text'], ['correction', null, '1403/01/01', 'Text'], ['result', null, '1402/12/30', 'Text'], ['result', null, '1499/01/01', 'Text'], ['result', null, '1403/01/01', ''], ['result', null, '1403/01/01', str_repeat('a', 20001)]] as [$type, $corrects, $date, $text]) {
+        try { $resultService->create($id, $labRequestId, $type, $corrects, $date, $text); throw new RuntimeException('Invalid laboratory result accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    }
+    try { $resultService->create($foreignCase, $labRequestId, 'result', null, '1403/01/01', 'Wrong case'); throw new RuntimeException('Cross-case lab result accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    $resultId = $resultService->create($id, $labRequestId, 'result', null, '۱۴۰۳/۰۱/۰۱', 'Result private test');
+    $otherRequestId = $labService->create($id, $sampleId, $lab, 'Additional test', '1403/01/01');
+    try { $resultService->create($id, $otherRequestId, 'correction', $resultId, '1403/01/01', 'Wrong request'); throw new RuntimeException('Cross-request correction accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    $correctionId = $resultService->create($id, $labRequestId, 'correction', $resultId, '1403/01/02', 'Correction test');
+    $result = $db->one('SELECT * FROM laboratory_results WHERE id = ?', [$resultId]);
+    $correction = $db->one('SELECT * FROM laboratory_results WHERE id = ?', [$correctionId]);
+    if ($result['result_text'] !== 'Result private test' || $result['reported_on'] !== '2024-03-20' || (int) $correction['corrects_result_id'] !== $resultId || count($resultService->listForCase($id)) !== 2) throw new RuntimeException('Result or append-only correction incorrect');
+    if ((int) $db->value('SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ? AND action = ?', ['consultation', $id, 'record_lab_result']) !== 2) throw new RuntimeException('Result audit missing or duplicated');
+    if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'lab_result')) !== 2) throw new RuntimeException('Result timeline event missing');
+    $db->execute('DELETE rp FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ? AND p.code = ?', [$role, 'lab_results.view']);
+    if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'lab_result')) !== 0) throw new RuntimeException('Result timeline leaked');
+    try { $resultService->listForCase($id); throw new RuntimeException('Revoked result access retained'); } catch (DomainException $e) { /* expected */ }
+    $grant('lab_results.view');
     for ($i = 0; $i < 26; $i++) {
         $db->insert('consultations', ['code' => 'SEARCH-' . $tag . '-' . $i, 'party_id' => $party, 'title' => 'Paged test', 'request_type' => 'other', 'source' => 'phone', 'description' => 'test', 'status' => 'new', 'priority' => 'normal', 'created_at' => now()]);
     }
@@ -188,6 +210,8 @@ try {
     try { $followups->create($id, 'Closed case', '1403/01/01', $user); throw new RuntimeException('Followup on final case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     try { $samples->create($id, 'plant', '', ''); throw new RuntimeException('Sample on final case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     try { $labService->create($id, $sampleId, $lab, 'Test', '1403/01/01'); throw new RuntimeException('Lab request on final case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    try { $resultService->create($id, $labRequestId, 'result', null, '1403/01/01', 'Closed case'); throw new RuntimeException('Lab result on final case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    if ((int) $db->value('SELECT COUNT(*) FROM laboratory_results WHERE laboratory_request_id = ?', [$labRequestId]) !== 2) throw new RuntimeException('Rejected lab result persisted');
     if ((int) $db->value('SELECT COUNT(*) FROM consultation_samples WHERE consultation_id = ?', [$id]) !== 2) throw new RuntimeException('Rejected sample persisted');
     try { $service->updateDetails($id, $update); throw new RuntimeException('Final case details were modified'); } catch (InvalidArgumentException $e) { /* expected */ }
     try { $service->addNote($id, 'follow_up', 'After closure', false); throw new RuntimeException('Note added to final case'); } catch (InvalidArgumentException $e) { /* expected */ }

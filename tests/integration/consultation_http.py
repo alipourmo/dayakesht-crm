@@ -114,6 +114,23 @@ try:
         assert request(sample_client, case_path + '/lab-requests', lab_form)[0] == 302
         status, lab_page, _ = request(sample_client, case_path)
         assert status == 200 and b'LAB-HTTP-MARKER' in lab_page and 'ثبت درخواست آزمایش'.encode() in lab_page
+        request_match = re.search(rb'<option value="(\d+)">LAB-', lab_page)
+        assert request_match, 'Lab request choice missing from result form'
+        result_form = urllib.parse.urlencode({'_token': sample_csrf, 'laboratory_request_id': request_match.group(1).decode(), 'entry_type': 'result', 'reported_on': '1403/01/01', 'result_text': 'RESULT-HTTP-PRIVATE-MARKER'}).encode()
+        lab_only = client()
+        lab_only_csrf, _ = login(lab_only, fixture['users']['lab_only'], case_path)
+        assert request(lab_only, case_path + '/lab-results', result_form)[0] == 403
+        assert request(sample_client, case_path + '/lab-results', result_form)[0] == 302
+        status, result_page, _ = request(sample_client, case_path)
+        assert status == 200 and b'RESULT-HTTP-PRIVATE-MARKER' in result_page and 'ثبت نتیجه یا اصلاحیه آزمایش'.encode() in result_page
+        result_match = re.search(rb'<option value="(\d+)">RES-', result_page)
+        assert result_match, 'Prior result choice missing'
+        correction_form = urllib.parse.urlencode({'_token': sample_csrf, 'laboratory_request_id': request_match.group(1).decode(), 'entry_type': 'correction', 'corrects_result_id': result_match.group(1).decode(), 'reported_on': '1403/01/02', 'result_text': 'CORRECTION-HTTP-MARKER'}).encode()
+        assert request(sample_client, case_path + '/lab-results', correction_form)[0] == 302
+        status, corrected_page, _ = request(sample_client, case_path)
+        assert status == 200 and b'RESULT-HTTP-PRIVATE-MARKER' in corrected_page and b'CORRECTION-HTTP-MARKER' in corrected_page
+        status, limited_page, _ = request(lab_only, case_path)
+        assert status == 200 and b'LAB-HTTP-MARKER' in limited_page and b'RESULT-HTTP-PRIVATE-MARKER' not in limited_page and 'ثبت نتیجه یا اصلاحیه آزمایش'.encode() not in limited_page
         status, hidden_page, _ = request(allowed, case_path)
         assert status == 200 and b'SAMPLE-HTTP-MARKER' not in hidden_page and 'ثبت نمونه'.encode() not in hidden_page
         assert b'LAB-HTTP-MARKER' not in hidden_page and 'ثبت درخواست آزمایش'.encode() not in hidden_page
