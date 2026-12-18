@@ -51,7 +51,16 @@ try {
     try { $service->addNote($id, 'note', 'No view access', false); throw new RuntimeException('Note without view access accepted'); } catch (DomainException $e) { /* expected */ }
     $timeline = new \Dayakesht\Services\ConsultationTimelineService();
     try { $timeline->events($id); throw new RuntimeException('Timeline without view access accepted'); } catch (DomainException $e) { /* expected */ }
+    try { $service->listCases(); throw new RuntimeException('Case list without view access accepted'); } catch (DomainException $e) { /* expected */ }
     $grant('consultations.view');
+    for ($i = 0; $i < 26; $i++) {
+        $db->insert('consultations', ['code' => 'SEARCH-' . $tag . '-' . $i, 'party_id' => $party, 'title' => 'Paged test', 'request_type' => 'other', 'source' => 'phone', 'description' => 'test', 'status' => 'new', 'priority' => 'normal', 'created_at' => now()]);
+    }
+    $pageOne = $service->listCases('SEARCH-' . $tag, 'new');
+    $pageTwo = $service->listCases('SEARCH-' . $tag, 'new', 2);
+    if ($pageOne['total'] !== 26 || $pageOne['pages'] !== 2 || count($pageOne['rows']) !== 25 || count($pageTwo['rows']) !== 1 || $service->listCases('SEARCH-' . $tag, 'new', 999)['page'] !== 2) throw new RuntimeException('Case pagination failed');
+    if ($service->listCases('SEARCH-' . $tag . '%')['total'] !== 0 || $service->listCases('SEARCH-' . $tag, 'closed')['total'] !== 0) throw new RuntimeException('Case filter did not escape wildcard or status');
+    try { $service->listCases('', 'bogus'); throw new RuntimeException('Invalid case filter accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     $followups = new \Dayakesht\Services\ConsultationFollowupService();
     try { $followups->create($id, 'Follow up', '1403/01/01', $user); throw new RuntimeException('Unauthorized followup accepted'); } catch (DomainException $e) { /* expected */ }
     $grant('consultations.manage_followups');

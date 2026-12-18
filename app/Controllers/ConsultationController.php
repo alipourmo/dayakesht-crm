@@ -12,8 +12,12 @@ final class ConsultationController extends Controller
 {
     public function index(): void
     {
-        $rows = $this->db()->select('SELECT c.id, c.code, c.title, c.status, c.priority, c.created_at, p.display_name party_name FROM consultations c JOIN parties p ON p.id = c.party_id ORDER BY c.id DESC LIMIT 200');
-        $this->view('consultations/index', ['title' => 'پرونده‌های مشاوره', 'cases' => $rows]);
+        $search = is_string($_GET['q'] ?? null) ? $_GET['q'] : '';
+        $status = is_string($_GET['status'] ?? null) ? $_GET['status'] : '';
+        if ($status !== '' && !isset(ConsultationService::STATUSES[$status])) $status = '';
+        $page = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 1000000]]) ?: 1;
+        $result = (new ConsultationService())->listCases($search, $status, $page);
+        $this->view('consultations/index', ['title' => 'پرونده‌های مشاوره', 'result' => $result, 'cases' => $result['rows']]);
     }
 
     public function create(): void

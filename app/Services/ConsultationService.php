@@ -19,6 +19,29 @@ final class ConsultationService
     public const NOTE_TYPES = ['initial_diagnosis' => 'تشخیص اولیه', 'final_diagnosis' => 'تشخیص نهایی', 'recommendation' => 'توصیه کارشناسی', 'follow_up' => 'پیگیری', 'note' => 'یادداشت'];
     private const FINAL_STATUSES = ['resolved', 'closed', 'cancelled'];
 
+    public function listCases(string $search = '', string $status = '', int $page = 1): array
+    {
+        if (!Auth::can('consultations.view')) throw new \DomainException('شما مجوز مشاهده پرونده را ندارید.');
+        $search = mb_substr(trim($search), 0, 100);
+        if ($status !== '' && !isset(self::STATUSES[$status])) throw new InvalidArgumentException('وضعیت انتخاب‌شده معتبر نیست.');
+        $conditions = []; $params = [];
+        if ($status !== '') { $conditions[] = 'c.status = ?'; $params[] = $status; }
+        if ($search !== '') {
+            $needle = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search) . '%';
+            $conditions[] = "(c.code LIKE ? ESCAPE '!' OR c.title LIKE ? ESCAPE '!' OR p.display_name LIKE ? ESCAPE '!')";
+            array_push($params, $needle, $needle, $needle);
+        }
+        $where = $conditions ? ' WHERE ' . implode(' AND ', $conditions) : '';
+        $db = App::db();
+        $total = (int) $db->value('SELECT COUNT(*) FROM consultations c JOIN parties p ON p.id = c.party_id' . $where, $params);
+        $perPage = 25;
+        $pages = max(1, (int) ceil($total / $perPage));
+        $page = min(max(1, $page), $pages);
+        $offset = ($page - 1) * $perPage;
+        $rows = $db->select('SELECT c.id, c.code, c.title, c.status, c.priority, c.created_at, p.display_name party_name FROM consultations c JOIN parties p ON p.id = c.party_id' . $where . ' ORDER BY c.id DESC LIMIT ' . $perPage . ' OFFSET ' . $offset, $params);
+        return ['rows' => $rows, 'total' => $total, 'page' => $page, 'pages' => $pages, 'search' => $search, 'status' => $status];
+    }
+
     public function create(array $data): int
     {
         $partyId = filter_var($data['party_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
