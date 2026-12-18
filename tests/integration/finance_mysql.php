@@ -111,6 +111,27 @@ try {
     $check($db->value('SELECT status FROM commission_calculations WHERE invoice_id = ?', [$partnerInvoice]) === 'reversed', 'invoice cancellation reverses commission');
     $check($ledger->partyBalance($party, '1201') === 0, 'partner invoice cancellation reverses receivable');
 
+    // Percent accrual must retain the last rial even above the float exact-integer range.
+    $percentPartner = $db->insert('parties', ['name' => 'Percent precision partner', 'created_at' => now()]);
+    $db->insert('party_roles', ['party_id' => $percentPartner, 'role_code' => 'sales_partner', 'created_at' => now()]);
+    $percentRule = $db->insert('commission_rules', ['name' => 'Exact percent', 'partner_id' => $percentPartner, 'channel' => 'partner', 'calculation_type' => 'percent_sales', 'rate' => '100.0000', 'starts_on' => '2025-01-01', 'created_at' => now()]);
+    $percentParty = $db->insert('parties', ['name' => 'Percent precision customer', 'created_at' => now()]);
+    $percentData = ['party_id' => $percentParty, 'channel' => 'partner', 'partner_id' => $percentPartner, 'issue_date' => '2026-01-07', 'due_date' => null];
+    $percentInvoice = $invoices->createDraft($percentData, [['title' => 'percent sales', 'quantity' => '1', 'unit_price' => 9007199254740993, 'cost_price' => 1]]);
+    $invoices->issue($percentInvoice);
+    $percentCalc = $db->one('SELECT accrued_amount, journal_entry_id, formula_snapshot FROM commission_calculations WHERE invoice_id = ?', [$percentInvoice]);
+    $check((int) $percentCalc['accrued_amount'] === 9007199254740993, 'large sales percentage accrual exact');
+    $check((int) $db->value('SELECT SUM(debit) FROM journal_lines WHERE journal_entry_id = ?', [$percentCalc['journal_entry_id']]) === 9007199254740993, 'percent accrual ledger exact');
+    $snapshot = json_decode($percentCalc['formula_snapshot'], true, 512, JSON_THROW_ON_ERROR);
+    $check($snapshot['rate'] === '100.0000', 'exact rate is retained in commission snapshot');
+    $invoices->cancel($percentInvoice, 'percent sales reversal');
+    $db->update('commission_rules', ['calculation_type' => 'percent_profit'], 'id = ?', [$percentRule]);
+    $profitInvoice = $invoices->createDraft($percentData, [['title' => 'percent profit', 'quantity' => '1', 'unit_price' => 9007199254740993, 'cost_price' => 1]]);
+    $invoices->issue($profitInvoice);
+    $check((int) $db->value('SELECT accrued_amount FROM commission_calculations WHERE invoice_id = ?', [$profitInvoice]) === 9007199254740992, 'large profit percentage accrual exact');
+    $invoices->cancel($profitInvoice, 'percent profit reversal');
+    $check($ledger->partyBalance($percentParty, '1201') === 0, 'percentage accrual fixtures reverse');
+
     // Commission cost historically rounds the sum once, unlike invoice cost per line.
     $costParty = $db->insert('parties', ['name' => 'Commission cost customer', 'created_at' => now()]);
     $costData = ['party_id' => $costParty, 'channel' => 'partner', 'partner_id' => $partner, 'issue_date' => '2026-01-07', 'due_date' => null];

@@ -100,7 +100,7 @@ final class CommissionController extends Controller
         return [
             'name' => $name, 'partner_id' => $_POST['partner_id'] ?: null, 'product_id' => $_POST['product_id'] ?: null,
             'category_id' => $_POST['category_id'] ?: null, 'channel' => $_POST['channel'] ?: null,
-            'calculation_type' => $type, 'rate' => (float) en_number($_POST['rate'] ?? 0),
+            'calculation_type' => $type, 'rate' => \Dayakesht\Services\ExactRialMath::commissionRate(en_number((string) ($_POST['rate'] ?? '0'))),
             'fixed_amount' => to_rial($_POST['fixed_amount'] ?? 0),
             'min_amount' => $_POST['min_amount'] !== '' ? to_rial($_POST['min_amount']) : null,
             'max_amount' => $_POST['max_amount'] !== '' ? to_rial($_POST['max_amount']) : null,

@@ -167,6 +167,22 @@ test('Exact rial arithmetic agrees with independently generated integer referenc
         $items = array_map(fn($item) => ['quantity' => $item['quantity'], 'rials' => (int) $item['rials']], $v['items']);
         foreach (['floor', 'half_up'] as $mode) assertSameValue((int) $v[$mode], \Dayakesht\Services\ExactRialMath::sumQuantityProducts($items, $mode), 'sum mode=' . $mode);
     }
+    foreach ($vectors['percentages'] as $v) {
+        assertSameValue((int) $v['half_up'], \Dayakesht\Services\ExactRialMath::percentOfRials((int) $v['rials'], $v['rate']), 'percent rate=' . $v['rate']);
+    }
+});
+
+test('Commission percentages preserve decimal rates and reject invalid values', function () {
+    $percent = fn($amount, $rate) => \Dayakesht\Services\ExactRialMath::percentOfRials($amount, $rate);
+    assertSameValue('0.0001', \Dayakesht\Services\ExactRialMath::commissionRate('0.0001'));
+    assertSameValue(1, $percent(50, '1'));
+    assertSameValue(9007199254740993, $percent(9007199254740993, '100.0000'));
+    foreach (['-1', '100000', '1.00001', '1e2', ''] as $rate) {
+        $thrown = false; try { \Dayakesht\Services\ExactRialMath::commissionRate($rate); } catch (InvalidArgumentException) { $thrown = true; }
+        assertTrueValue($thrown, 'invalid commission rate accepted');
+    }
+    $thrown = false; try { $percent(PHP_INT_MAX, '100.0001'); } catch (OverflowException) { $thrown = true; }
+    assertTrueValue($thrown, 'percentage overflow accepted');
 });
 
 test('Exact quantity product sums round once and reject overflow', function () {

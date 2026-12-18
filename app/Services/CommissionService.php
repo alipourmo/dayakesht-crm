@@ -49,13 +49,13 @@ final class CommissionService
         if ($basis < (int) $rule['threshold_amount']) {
             return null;
         }
-        $rate = (float) $rule['rate'];
+        $rate = ExactRialMath::commissionRate((string) $rule['rate']);
         $fixed = (int) $rule['fixed_amount'];
         $amount = match ($rule['calculation_type']) {
-            'percent_sales' => (int) round($basis * $rate / 100),
-            'percent_profit' => (int) round(max(0, $profit) * $rate / 100),
+            'percent_sales' => ExactRialMath::percentOfRials($basis, $rate),
+            'percent_profit' => ExactRialMath::percentOfRials(max(0, $profit), $rate),
             'fixed_unit' => (int) round($quantity * $fixed),
-            'hybrid' => (int) round($basis * $rate / 100 + $quantity * $fixed),
+            'hybrid' => (int) round($basis * (float) $rate / 100 + $quantity * $fixed),
             default => 0,
         };
         if ($rule['min_amount'] !== null) {

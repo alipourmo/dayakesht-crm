@@ -41,6 +41,22 @@ final class ExactRialMath
         return self::roundedRatio(self::multiply((string) $rials, (string) $numerator), (string) $denominator, $rounding);
     }
 
+    /** Validates a non-negative DECIMAL(9,4) percentage without using float. */
+    public static function commissionRate(string $rate): string
+    {
+        if (!preg_match('/\A([0-9]{1,5})(?:\.([0-9]{1,4}))?\z/D', $rate, $parts)) {
+            throw new InvalidArgumentException('نرخ پورسانت باید غیرمنفی و حداکثر پنج رقم صحیح و چهار رقم اعشار باشد.');
+        }
+        return self::normalize($parts[1]) . '.' . str_pad($parts[2] ?? '', 4, '0');
+    }
+
+    public static function percentOfRials(int $rials, string $rate): int
+    {
+        $normalized = self::commissionRate($rate);
+        $scaled = (int) str_replace('.', '', $normalized);
+        return self::proportion($rials, $scaled, 1000000, 'half_up');
+    }
+
     /** Accepts only whole rials: at most one decimal digit in toman. */
     public static function tomanToRials(string $toman): int
     {

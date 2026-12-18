@@ -49,7 +49,13 @@ def vectors() -> dict:
             total += quantity * price
             items.append({'quantity': f'{quantity // 10000}.{quantity % 10000:04}', 'rials': str(price)})
         sums.append({'items': items, 'floor': str(total // 10000), 'half_up': str((total + 5000) // 10000)})
-    return {'quantities': quantities, 'ratios': ratios, 'conversions': conversions, 'sums': sums}
+    percentages = []
+    for i in range(120):
+        rials = number(f'percent-basis:{i}', 10**15)
+        rate = number(f'percent-rate:{i}', 999_999_999)
+        product = rials * rate
+        percentages.append({'rials': str(rials), 'rate': f'{rate // 10000}.{rate % 10000:04}', 'half_up': str((product + 500000) // 1000000)})
+    return {'quantities': quantities, 'ratios': ratios, 'conversions': conversions, 'sums': sums, 'percentages': percentages}
 
 
 def main() -> None:
