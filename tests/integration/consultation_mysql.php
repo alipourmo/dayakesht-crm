@@ -44,6 +44,14 @@ try {
     $grant('consultations.assign');
     try { $service->assign($id, $user); throw new RuntimeException('Expert without view permission was accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     $grant('consultations.view');
+    $grant('consultations.edit');
+    $service->addNote($id, 'recommendation', 'Public recommendation', false);
+    try { $service->addNote($id, 'note', 'Private note', true); throw new RuntimeException('Unauthorized internal note was accepted'); } catch (DomainException $e) { /* expected */ }
+    $grant('consultations.view_internal_notes');
+    $service->addNote($id, 'note', 'Private note', true);
+    if (count($service->notes($id)) !== 2) throw new RuntimeException('Authorized notes missing');
+    $db->execute('DELETE rp FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ? AND p.code = ?', [$role, 'consultations.view_internal_notes']);
+    if (count($service->notes($id)) !== 1 || $service->notes($id)[0]['body'] !== 'Public recommendation') throw new RuntimeException('Internal note leaked');
     $service->assign($id, $user);
     $service->assign($id, $user);
     if ((int) $db->value('SELECT COUNT(*) FROM consultation_assignment_history WHERE consultation_id = ?', [$id]) !== 1) throw new RuntimeException('Assignment history duplicate');

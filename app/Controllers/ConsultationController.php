@@ -31,6 +31,16 @@ final class ConsultationController extends Controller
         $this->success('پرونده مشاوره ثبت شد.', 'consultations/' . $id);
     }
 
+    public function addNote(int $id): void
+    {
+        try {
+            (new ConsultationService())->addNote($id, (string) ($_POST['note_type'] ?? ''), (string) ($_POST['body'] ?? ''), isset($_POST['is_internal']));
+        } catch (InvalidArgumentException|\DomainException $e) {
+            $this->fail($e->getMessage(), 'consultations/' . $id);
+        }
+        $this->success('بررسی یا پیگیری ثبت شد.', 'consultations/' . $id);
+    }
+
     public function assign(int $id): void
     {
         $raw = (string) ($_POST['assigned_user_id'] ?? '');
@@ -64,6 +74,7 @@ final class ConsultationController extends Controller
             $assignees = $this->db()->select("SELECT u.id, u.name FROM users u WHERE u.is_active = 1 AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id WHERE ur.user_id = u.id AND p.code IN ('*', 'consultations.view')) ORDER BY u.name");
         }
         $assignments = $this->db()->select('SELECT h.*, a.name from_name, b.name to_name, u.name actor_name FROM consultation_assignment_history h LEFT JOIN users a ON a.id = h.from_user_id LEFT JOIN users b ON b.id = h.to_user_id LEFT JOIN users u ON u.id = h.changed_by WHERE h.consultation_id = ? ORDER BY h.id DESC', [$id]);
-        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments]);
+        $notes = (new ConsultationService())->notes($id);
+        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes]);
     }
 }

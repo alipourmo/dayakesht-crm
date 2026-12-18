@@ -16,6 +16,7 @@ final class ConsultationService
         'in_progress' => 'در حال بررسی', 'follow_up' => 'نیازمند پیگیری', 'resolved' => 'حل‌شده',
         'closed' => 'بسته‌شده', 'cancelled' => 'لغوشده',
     ];
+    public const NOTE_TYPES = ['initial_diagnosis' => 'تشخیص اولیه', 'final_diagnosis' => 'تشخیص نهایی', 'recommendation' => 'توصیه کارشناسی', 'follow_up' => 'پیگیری', 'note' => 'یادداشت'];
     private const FINAL_STATUSES = ['resolved', 'closed', 'cancelled'];
 
     public function create(array $data): int
@@ -51,6 +52,31 @@ final class ConsultationService
             ]);
             (new AuditService())->log('create', 'consultation', $id, null, ['party_id' => $partyId, 'farm_id' => $farmId], 'ثبت پرونده مشاوره');
             return $id;
+        });
+    }
+
+    public function notes(int $id): array
+    {
+        if (!Auth::can('consultations.view')) throw new \DomainException('شما مجوز مشاهده پرونده را ندارید.');
+        $sql = 'SELECT n.*, u.name user_name FROM consultation_notes n LEFT JOIN users u ON u.id = n.created_by WHERE n.consultation_id = ?';
+        if (!Auth::can('consultations.view_internal_notes')) $sql .= ' AND n.is_internal = 0';
+        return App::db()->select($sql . ' ORDER BY n.id DESC', [$id]);
+    }
+
+    public function addNote(int $id, string $type, string $body, bool $internal): int
+    {
+        if (!Auth::can('consultations.edit')) throw new \DomainException('شما مجوز ثبت بررسی مشاوره را ندارید.');
+        if ($internal && !Auth::can('consultations.view_internal_notes')) throw new \DomainException('ثبت یادداشت داخلی نیازمند مجوز جداگانه است.');
+        $body = trim($body);
+        if ($id < 1 || !isset(self::NOTE_TYPES[$type]) || $body === '' || mb_strlen($body) > 20000) throw new InvalidArgumentException('نوع یا متن یادداشت معتبر نیست.');
+        $db = App::db();
+        return $db->transaction(function () use ($db, $id, $type, $body, $internal): int {
+            $case = $db->one('SELECT status FROM consultations WHERE id = ? FOR UPDATE', [$id]);
+            if (!$case) throw new InvalidArgumentException('پرونده یافت نشد.');
+            if (in_array($case['status'], self::FINAL_STATUSES, true)) throw new InvalidArgumentException('برای ثبت بررسی ابتدا پرونده را بازگشایی کنید.');
+            $note = $db->insert('consultation_notes', ['consultation_id' => $id, 'note_type' => $type, 'body' => $body, 'is_internal' => $internal ? 1 : 0, 'created_by' => Auth::id(), 'created_at' => now()]);
+            (new AuditService())->log('add_note', 'consultation', $id, null, ['note_id' => $note, 'note_type' => $type, 'is_internal' => $internal], 'ثبت بررسی یا پیگیری مشاوره');
+            return $note;
         });
     }
 
