@@ -75,19 +75,35 @@ final class BackupService
         if (!$real || !$allowed || !str_starts_with($real, $allowed . DIRECTORY_SEPARATOR) || !is_file($real)) {
             throw new RuntimeException('فایل پشتیبان معتبر نیست.');
         }
-        $contents = file_get_contents($real);
+        $contents = @file_get_contents($real);
+        if ($contents === false) throw new RuntimeException('خواندن فایل پشتیبان ناموفق بود.');
         if (!str_contains($contents, '-- DAYAKESHT BACKUP')) {
             throw new RuntimeException('امضای فایل پشتیبان دایا‌کشت یافت نشد.');
         }
         $preRestore = $this->create();
         $db = App::db();
-        $db->pdo()->exec('SET FOREIGN_KEY_CHECKS=0');
-        foreach ($this->splitSql($contents) as $statement) {
-            if (trim($statement) !== '') {
-                $db->pdo()->exec($statement);
+        $previousChecks = (int) $db->value('SELECT @@SESSION.FOREIGN_KEY_CHECKS');
+        $failure = null;
+        try {
+            $db->pdo()->exec('SET SESSION FOREIGN_KEY_CHECKS=0');
+            foreach ($this->splitSql($contents) as $statement) {
+                if (trim($statement) !== '') {
+                    $db->pdo()->exec($statement);
+                }
             }
+        } catch (\Throwable $e) {
+            $failure = $e;
         }
-        $db->pdo()->exec('SET FOREIGN_KEY_CHECKS=1');
+        // A dump may change this session variable itself. Restore the original
+        // setting on success and failure; SQL DDL is not transactional in MySQL.
+        try {
+            $db->pdo()->exec('SET SESSION FOREIGN_KEY_CHECKS=' . ($previousChecks === 1 ? '1' : '0'));
+        } catch (\Throwable $e) {
+            throw new RuntimeException('بازیابی ممکن است ناقص باشد و وضعیت کنترل کلید خارجی اتصال بازنشانی نشد. نسخه پیش از بازیابی: ' . basename($preRestore), 0, $e);
+        }
+        if ($failure !== null) {
+            throw new RuntimeException('بازیابی ناموفق بود و ممکن است بخشی از داده‌ها تغییر کرده باشد؛ نسخه پیش از بازیابی: ' . basename($preRestore), 0, $failure);
+        }
         return $preRestore;
     }
 

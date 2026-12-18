@@ -40,8 +40,33 @@ try {
     if ((int) $db->value('SELECT COUNT(*) FROM migrations') < 1) throw new RuntimeException('Migration history not restored');
     echo "PASS: database backup and restore recovered data, generated column and migration history\n";
     echo "PASS: restore created a pre-restore backup\n";
+
+    // MySQL DDL is not transactional. Force a failure after an autocommitted
+    // change to check that the warning is truthful and the session is restored.
+    $broken = dirname($snapshot) . '/uploaded-broken-' . $tag . '.sql';
+    $brokenSql = "-- DAYAKESHT BACKUP\nSET FOREIGN_KEY_CHECKS=0;\nUPDATE parties SET name='partial-restore-fixture' WHERE id=" . $party . ";\nTHIS IS INVALID SQL;\n";
+    if (file_put_contents($broken, $brokenSql) === false) throw new RuntimeException('Could not create failing restore fixture');
+    foreach ([1, 0] as $originalChecks) {
+        $db->pdo()->exec('SET SESSION FOREIGN_KEY_CHECKS=' . $originalChecks);
+        $before = $backup->files();
+        $failure = null;
+        try { $backup->restore($broken, 'بازیابی'); } catch (RuntimeException $e) { $failure = $e; }
+        $created = array_values(array_diff($backup->files(), $before));
+        foreach ($created as $createdFile) $files[] = $createdFile;
+        if (!$failure || !str_contains($failure->getMessage(), 'ممکن است بخشی از داده‌ها تغییر کرده باشد') || count($created) !== 1 || !str_contains($failure->getMessage(), basename($created[0]))) throw new RuntimeException('Partial restore was not reported with its pre-restore backup');
+        if ((int) $db->value('SELECT @@SESSION.FOREIGN_KEY_CHECKS') !== $originalChecks) throw new RuntimeException('Foreign key checks were not restored after failure');
+        if ($db->value('SELECT name FROM parties WHERE id = ?', [$party]) !== 'partial-restore-fixture') throw new RuntimeException('Failed restore test did not demonstrate partial changes');
+    }
+    // Successful restore also returns a disabled original session to disabled,
+    // despite the dump itself ending by enabling foreign key checks.
+    $preRestoreDisabled = $backup->restore($snapshot, 'بازیابی');
+    $files[] = $preRestoreDisabled;
+    if ((int) $db->value('SELECT @@SESSION.FOREIGN_KEY_CHECKS') !== 0 || $db->value('SELECT name FROM parties WHERE id = ?', [$party]) !== $original) throw new RuntimeException('Successful restore did not retain previous check setting or restore data');
+    $db->pdo()->exec('SET SESSION FOREIGN_KEY_CHECKS=1');
+    echo "PASS: failed and successful restores preserve session foreign-key checks; partial failures are reported\n";
 } finally {
-    foreach ([$link ?? null, $outsideLink ?? null, $unrelated ?? null, $outside ?? null] as $fixture) {
+    $db->pdo()->exec('SET SESSION FOREIGN_KEY_CHECKS=1');
+    foreach ([$broken ?? null, $link ?? null, $outsideLink ?? null, $unrelated ?? null, $outside ?? null] as $fixture) {
         if ($fixture !== null && (is_link($fixture) || is_file($fixture))) unlink($fixture);
     }
     foreach ($files as $file) {
