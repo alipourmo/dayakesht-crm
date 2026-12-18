@@ -107,8 +107,16 @@ try:
         assert request(sample_client, case_path + '/samples', sample_form)[0] == 302
         status, sample_page, _ = request(sample_client, case_path)
         assert status == 200 and b'SAMPLE-HTTP-MARKER' in sample_page and 'ثبت نمونه'.encode() in sample_page
+        sample_match = re.search(rb'<option value="(\d+)">SMP-', sample_page)
+        assert sample_match, 'Sample choice missing from lab request form'
+        lab_form = urllib.parse.urlencode({'_token': sample_csrf, 'sample_id': sample_match.group(1).decode(), 'laboratory_party_id': fixture['laboratory'], 'requested_tests': 'LAB-HTTP-MARKER', 'requested_on': '1403/01/01'}).encode()
+        assert request(allowed, case_path + '/lab-requests', lab_form)[0] == 403
+        assert request(sample_client, case_path + '/lab-requests', lab_form)[0] == 302
+        status, lab_page, _ = request(sample_client, case_path)
+        assert status == 200 and b'LAB-HTTP-MARKER' in lab_page and 'ثبت درخواست آزمایش'.encode() in lab_page
         status, hidden_page, _ = request(allowed, case_path)
         assert status == 200 and b'SAMPLE-HTTP-MARKER' not in hidden_page and 'ثبت نمونه'.encode() not in hidden_page
+        assert b'LAB-HTTP-MARKER' not in hidden_page and 'ثبت درخواست آزمایش'.encode() not in hidden_page
         # A genuine 1x1 PNG, detected by finfo rather than the client MIME type.
         png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
         data, headers = multipart('', png, 'valid.png')

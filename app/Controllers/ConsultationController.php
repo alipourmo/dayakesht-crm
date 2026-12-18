@@ -6,6 +6,7 @@ use Dayakesht\Services\ConsultationFollowupService;
 use Dayakesht\Services\ConsultationAttachmentService;
 use Dayakesht\Services\ConsultationTimelineService;
 use Dayakesht\Services\ConsultationSampleService;
+use Dayakesht\Services\LaboratoryRequestService;
 use Dayakesht\Services\AttachmentUploadException;
 use InvalidArgumentException;
 
@@ -38,6 +39,16 @@ final class ConsultationController extends Controller
             $this->fail($e->getMessage(), 'consultations/create');
         }
         $this->success('پرونده مشاوره ثبت شد.', 'consultations/' . $id);
+    }
+
+    public function createLabRequest(int $id): void
+    {
+        try {
+            (new LaboratoryRequestService())->create($id, $_POST['sample_id'] ?? null, $_POST['laboratory_party_id'] ?? null, (string) ($_POST['requested_tests'] ?? ''), (string) ($_POST['requested_on'] ?? ''));
+        } catch (InvalidArgumentException|\DomainException $e) {
+            $this->fail($e->getMessage(), 'consultations/' . $id);
+        }
+        $this->success('درخواست آزمایش ثبت شد.', 'consultations/' . $id);
     }
 
     public function createSample(int $id): void
@@ -143,6 +154,11 @@ final class ConsultationController extends Controller
         $attachments = $this->db()->select('SELECT id, original_name, size, created_at FROM attachments WHERE entity_type = ? AND entity_id = ? ORDER BY id DESC', ['consultation', $id]);
         $timeline = (new ConsultationTimelineService())->events($id);
         $samples = \Dayakesht\Core\Auth::can('samples.view') ? (new ConsultationSampleService())->listForCase($id) : null;
-        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes, 'followups' => $followups, 'attachments' => $attachments, 'timeline' => $timeline, 'samples' => $samples]);
+        $labRequests = $samples !== null && \Dayakesht\Core\Auth::can('lab_requests.view') ? (new LaboratoryRequestService())->listForCase($id) : null;
+        $laboratories = [];
+        if ($labRequests !== null && \Dayakesht\Core\Auth::can('lab_requests.create')) {
+            $laboratories = $this->db()->select("SELECT p.id, p.display_name FROM parties p JOIN party_roles pr ON pr.party_id = p.id AND pr.role_code = 'laboratory' WHERE p.is_active = 1 ORDER BY p.display_name");
+        }
+        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes, 'followups' => $followups, 'attachments' => $attachments, 'timeline' => $timeline, 'samples' => $samples, 'labRequests' => $labRequests, 'laboratories' => $laboratories]);
     }
 }

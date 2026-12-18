@@ -72,6 +72,30 @@ try {
     if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'sample')) !== 0) throw new RuntimeException('Sample timeline event leaked');
     try { $samples->listForCase($id); throw new RuntimeException('Revoked sample access was retained'); } catch (DomainException $e) { /* expected */ }
     $grant('samples.view');
+    $labService = new \Dayakesht\Services\LaboratoryRequestService();
+    try { $labService->listForCase($id); throw new RuntimeException('Lab requests visible without permission'); } catch (DomainException $e) { /* expected */ }
+    $grant('lab_requests.create');
+    try { $labService->create($id, $sampleId, $party, 'Test', '1403/01/01'); throw new RuntimeException('Lab create without view accepted'); } catch (DomainException $e) { /* expected */ }
+    $grant('lab_requests.view');
+    $lab = $db->insert('parties', ['name' => 'Test laboratory', 'created_at' => now()]);
+    $db->insert('party_roles', ['party_id' => $lab, 'role_code' => 'laboratory', 'created_at' => now()]);
+    $foreignCase = $db->insert('consultations', ['code' => 'FOREIGN-' . $tag, 'party_id' => $other, 'title' => 'Foreign case', 'request_type' => 'other', 'source' => 'phone', 'description' => 'test', 'priority' => 'normal', 'status' => 'new', 'created_at' => now()]);
+    $foreignSample = $db->insert('consultation_samples', ['code' => 'FOREIGN-SAMPLE-' . $tag, 'consultation_id' => $foreignCase, 'sample_type' => 'soil', 'created_at' => now()]);
+    foreach ([[$foreignSample, $lab, 'Test', '1403/01/01'], [$sampleId, $party, 'Test', '1403/01/01'], [$sampleId, $lab, '', '1403/01/01'], [$sampleId, $lab, 'Test', '1402/12/30'], [$sampleId, $lab, 'Test', '1499/01/01']] as [$sid, $laboratory, $tests, $date]) {
+        try { $labService->create($id, $sid, $laboratory, $tests, $date); throw new RuntimeException('Invalid laboratory request accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    }
+    $db->update('parties', ['is_active' => 0], 'id = ?', [$lab]);
+    try { $labService->create($id, $sampleId, $lab, 'Test', '1403/01/01'); throw new RuntimeException('Inactive laboratory accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    $db->update('parties', ['is_active' => 1], 'id = ?', [$lab]);
+    $labRequestId = $labService->create($id, $sampleId, $lab, 'Soil analysis', '۱۴۰۳/۰۱/۰۱');
+    $labRequest = $db->one('SELECT * FROM laboratory_requests WHERE id = ?', [$labRequestId]);
+    if ($labRequest['requested_on'] !== '2024-03-20' || (int) $labRequest['sample_id'] !== $sampleId || count($labService->listForCase($id)) !== 1) throw new RuntimeException('Laboratory request details incorrect');
+    if ((int) $db->value('SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ? AND action = ?', ['consultation', $id, 'create_lab_request']) !== 1) throw new RuntimeException('Laboratory request audit missing');
+    if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'lab_request')) !== 1) throw new RuntimeException('Laboratory timeline event missing');
+    $db->execute('DELETE rp FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ? AND p.code = ?', [$role, 'lab_requests.view']);
+    if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'lab_request')) !== 0) throw new RuntimeException('Laboratory timeline event leaked');
+    try { $labService->listForCase($id); throw new RuntimeException('Revoked lab access retained'); } catch (DomainException $e) { /* expected */ }
+    $grant('lab_requests.view');
     for ($i = 0; $i < 26; $i++) {
         $db->insert('consultations', ['code' => 'SEARCH-' . $tag . '-' . $i, 'party_id' => $party, 'title' => 'Paged test', 'request_type' => 'other', 'source' => 'phone', 'description' => 'test', 'status' => 'new', 'priority' => 'normal', 'created_at' => now()]);
     }
@@ -163,6 +187,7 @@ try {
     try { $service->assign($id, null); throw new RuntimeException('Final case assignment was modified'); } catch (InvalidArgumentException $e) { /* expected */ }
     try { $followups->create($id, 'Closed case', '1403/01/01', $user); throw new RuntimeException('Followup on final case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     try { $samples->create($id, 'plant', '', ''); throw new RuntimeException('Sample on final case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    try { $labService->create($id, $sampleId, $lab, 'Test', '1403/01/01'); throw new RuntimeException('Lab request on final case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     if ((int) $db->value('SELECT COUNT(*) FROM consultation_samples WHERE consultation_id = ?', [$id]) !== 2) throw new RuntimeException('Rejected sample persisted');
     try { $service->updateDetails($id, $update); throw new RuntimeException('Final case details were modified'); } catch (InvalidArgumentException $e) { /* expected */ }
     try { $service->addNote($id, 'follow_up', 'After closure', false); throw new RuntimeException('Note added to final case'); } catch (InvalidArgumentException $e) { /* expected */ }
