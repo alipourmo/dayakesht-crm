@@ -76,23 +76,41 @@ final class NotificationService
         return $created;
     }
 
+    // Existing recipients can outlive a grant or predate recipient restrictions.
+    // Check current permissions whenever notification content is read.
+    private function visibleWhere(): string
+    {
+        return "nr.user_id = ? AND EXISTS (SELECT 1 FROM users u WHERE u.id=nr.user_id AND u.is_active=1)
+            AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id=ur.role_id JOIN permissions p ON p.id=rp.permission_id WHERE ur.user_id=nr.user_id AND p.code IN ('*','notifications.view'))
+            AND (n.entity_type IS NULL OR n.entity_type NOT IN ('check','consultation') OR
+                (n.entity_type='check' AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id=ur.role_id JOIN permissions p ON p.id=rp.permission_id WHERE ur.user_id=nr.user_id AND p.code IN ('*','checks.view'))) OR
+                (n.entity_type='consultation' AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id=ur.role_id JOIN permissions p ON p.id=rp.permission_id WHERE ur.user_id=nr.user_id AND p.code IN ('*','consultations.view'))))";
+    }
+
+    public function forUser(int $userId, int $limit = 200, bool $unreadOnly = false): array
+    {
+        $limit = max(1, min(200, $limit));
+        $where = $this->visibleWhere() . ($unreadOnly ? ' AND nr.read_at IS NULL' : '');
+        return App::db()->select('SELECT n.*, nr.read_at FROM notification_recipients nr JOIN notifications n ON n.id=nr.notification_id WHERE ' . $where . ' ORDER BY n.id DESC LIMIT ' . $limit, [$userId]);
+    }
+
     public function unreadForUser(int $userId, int $limit = 10): array
     {
-        return App::db()->select('SELECT n.*, nr.read_at FROM notification_recipients nr JOIN notifications n ON n.id=nr.notification_id WHERE nr.user_id=? AND nr.read_at IS NULL ORDER BY n.id DESC LIMIT ' . (int) $limit, [$userId]);
+        return $this->forUser($userId, $limit, true);
     }
 
     public function unreadCount(int $userId): int
     {
-        return (int) App::db()->value('SELECT COUNT(*) FROM notification_recipients WHERE user_id=? AND read_at IS NULL', [$userId]);
+        return (int) App::db()->value('SELECT COUNT(*) FROM notification_recipients nr JOIN notifications n ON n.id=nr.notification_id WHERE ' . $this->visibleWhere() . ' AND nr.read_at IS NULL', [$userId]);
     }
 
     public function markRead(int $notificationId, int $userId): void
     {
-        App::db()->execute('UPDATE notification_recipients SET read_at=? WHERE notification_id=? AND user_id=? AND read_at IS NULL', [now(), $notificationId, $userId]);
+        App::db()->execute('UPDATE notification_recipients nr JOIN notifications n ON n.id=nr.notification_id SET nr.read_at=? WHERE ' . $this->visibleWhere() . ' AND nr.notification_id=? AND nr.read_at IS NULL', [now(), $userId, $notificationId]);
     }
 
     public function markAllRead(int $userId): void
     {
-        App::db()->execute('UPDATE notification_recipients SET read_at=? WHERE user_id=? AND read_at IS NULL', [now(), $userId]);
+        App::db()->execute('UPDATE notification_recipients nr JOIN notifications n ON n.id=nr.notification_id SET nr.read_at=? WHERE ' . $this->visibleWhere() . ' AND nr.read_at IS NULL', [now(), $userId]);
     }
 }

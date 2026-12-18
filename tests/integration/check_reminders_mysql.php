@@ -45,6 +45,30 @@ try {
     if (!$notification || $find($pastKey) || $find($weekKey)) throw new RuntimeException('Reminder zero settings not respected');
     $recipients = array_map('intval', array_column($db->select('SELECT user_id FROM notification_recipients WHERE notification_id = ?', [$notification]), 'user_id'));
     if (!in_array($both, $recipients, true) || in_array($checksOnly, $recipients, true) || in_array($notificationsOnly, $recipients, true)) throw new RuntimeException('Check reminder recipient access incorrect');
+    // Simulate an old notification recipient who never had check access.
+    $db->insert('notification_recipients', ['notification_id' => $notification, 'user_id' => $notificationsOnly]);
+    if ($service->forUser($notificationsOnly) !== [] || $service->unreadForUser($notificationsOnly) !== [] || $service->unreadCount($notificationsOnly) !== 0) throw new RuntimeException('Legacy check recipient can read private details');
+    if (count($service->forUser($both)) !== 1 || $service->unreadCount($both) !== 1) throw new RuntimeException('Eligible recipient cannot read notification');
+    // A revoked grant must take effect on old notifications, not only new ones.
+    $db->execute("DELETE rp FROM role_permissions rp JOIN user_roles ur ON ur.role_id=rp.role_id JOIN permissions p ON p.id=rp.permission_id WHERE ur.user_id=? AND p.code='checks.view'", [$both]);
+    if ($service->forUser($both) !== [] || $service->unreadForUser($both) !== [] || $service->unreadCount($both) !== 0) throw new RuntimeException('Revoked check permission still exposes notification');
+    $db->execute("INSERT INTO role_permissions (role_id, permission_id) SELECT ur.role_id, p.id FROM user_roles ur JOIN permissions p ON p.code='checks.view' WHERE ur.user_id=?", [$both]);
+    if (count($service->forUser($both)) !== 1) throw new RuntimeException('Restored check permission not applied');
+    // Consultation notifications also require current consultation access.
+    $caseNotice = $db->insert('notifications', ['type' => 'consultation_assigned', 'title' => 'Test', 'body' => 'Private case', 'entity_type' => 'consultation', 'entity_id' => 1, 'created_at' => now()]);
+    $db->insert('notification_recipients', ['notification_id' => $caseNotice, 'user_id' => $both]);
+    if (count($service->forUser($both)) !== 1 || $service->unreadCount($both) !== 1) throw new RuntimeException('Consultation notification visible without permission');
+    $service->markRead($caseNotice, $both);
+    $service->markAllRead($both);
+    if ($db->value('SELECT read_at FROM notification_recipients WHERE notification_id=? AND user_id=?', [$caseNotice, $both]) !== null) throw new RuntimeException('Hidden notification marked read');
+    if ($service->unreadCount($both) !== 0) throw new RuntimeException('Visible notification not marked read');
+    $db->execute('UPDATE notification_recipients SET read_at=NULL WHERE notification_id=? AND user_id=?', [$notification, $both]);
+    $db->execute("INSERT IGNORE INTO permissions (code, name, module) VALUES ('consultations.view','Test','test')");
+    $db->execute("INSERT INTO role_permissions (role_id, permission_id) SELECT ur.role_id, p.id FROM user_roles ur JOIN permissions p ON p.code='consultations.view' WHERE ur.user_id=?", [$both]);
+    if (count($service->forUser($both)) !== 2 || $service->unreadCount($both) !== 2) throw new RuntimeException('Consultation notification not visible with permission');
+    $db->update('users', ['is_active' => 0], 'id=?', [$both]);
+    if ($service->forUser($both) !== [] || $service->unreadCount($both) !== 0) throw new RuntimeException('Inactive user can see notifications');
+    $db->update('users', ['is_active' => 1], 'id=?', [$both]);
     $service->generateCheckReminders();
     if ((int) $db->value('SELECT COUNT(*) FROM notifications WHERE event_key = ?', [$todayKey]) !== 1) throw new RuntimeException('Reminder duplicated');
     $setting('check_overdue_reminder', '1');
