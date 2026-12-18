@@ -15,6 +15,9 @@ try {
     $snapshot = $backup->create();
     $files[] = $snapshot;
     if (!is_file($snapshot) || filesize($snapshot) === 0) throw new RuntimeException('Backup file is empty');
+    if ((fileperms($snapshot) & 0777) !== 0640) throw new RuntimeException('Backup file permissions incorrect');
+    if (is_file(dirname($snapshot) . '/.' . basename($snapshot) . '.part')) throw new RuntimeException('Backup partial file left after success');
+    if (!in_array($snapshot, $backup->files(), true)) throw new RuntimeException('Completed backup not listed');
     $db->update('parties', ['name' => $modified], 'id = ?', [$party]);
     if ($db->value('SELECT name FROM parties WHERE id = ?', [$party]) !== $modified) throw new RuntimeException('Fixture update failed');
     // Restore drops tables. This is allowed only on the disposable CI database.

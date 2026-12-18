@@ -16,33 +16,53 @@ final class BackupService
     public function create(): string
     {
         $db = App::db();
-        if (!is_dir($this->directory)) {
-            mkdir($this->directory, 0750, true);
+        if (!is_dir($this->directory) && !@mkdir($this->directory, 0750, true) && !is_dir($this->directory)) {
+            throw new RuntimeException('ایجاد پوشه پشتیبان ناموفق بود.');
         }
-        $filename = 'dayakesht-' . date('Ymd-His') . '-' . bin2hex(random_bytes(4)) . '.sql';
+        $filename = 'dayakesht-' . date('Ymd-His') . '-' . bin2hex(random_bytes(16)) . '.sql';
         $path = $this->directory . '/' . $filename;
-        $handle = fopen($path, 'wb');
-        fwrite($handle, "-- DAYAKESHT BACKUP\n-- Created: " . date('c') . "\nSET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\n\n");
-        // SHOW TABLES has a dynamic column name; fetch values robustly.
-        $tables = array_map(fn($row) => array_values($row)[0], $db->select('SHOW TABLES'));
-        foreach ($tables as $table) {
-            $create = $db->one('SHOW CREATE TABLE `' . str_replace('`', '``', $table) . '`');
-            $createSql = array_values($create)[1];
-            fwrite($handle, "DROP TABLE IF EXISTS `$table`;\n$createSql;\n\n");
-            $generated = array_column($db->select("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND GENERATION_EXPRESSION <> ''", [$table]), 'COLUMN_NAME');
-            $stmt = $db->pdo()->query('SELECT * FROM `' . str_replace('`', '``', $table) . '`');
-            while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
-                foreach ($generated as $column) unset($row[$column]);
-                $columns = array_map(fn($column) => '`' . str_replace('`', '``', $column) . '`', array_keys($row));
-                $values = array_map(fn($value) => $value === null ? 'NULL' : $db->pdo()->quote((string) $value), array_values($row));
-                fwrite($handle, 'INSERT INTO `' . $table . '` (' . implode(',', $columns) . ') VALUES (' . implode(',', $values) . ");\n");
+        // An incomplete file never matches files() or the cron retention pattern.
+        $temporary = $this->directory . '/.' . $filename . '.part';
+        $handle = @fopen($temporary, 'xb');
+        if ($handle === false) throw new RuntimeException('ایجاد فایل پشتیبان ناموفق بود.');
+        try {
+            if (!@chmod($temporary, 0640)) throw new RuntimeException('تنظیم دسترسی پشتیبان ناموفق بود.');
+            $writer = new BackupStreamWriter($handle);
+            $writer->write("-- DAYAKESHT BACKUP\n-- Created: " . date('c') . "\nSET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\n\n");
+            $tables = array_map(fn($row) => array_values($row)[0], $db->select('SHOW TABLES'));
+            foreach ($tables as $table) {
+                $escapedTable = str_replace('`', '``', $table);
+                $create = $db->one('SHOW CREATE TABLE `' . $escapedTable . '`');
+                if (!$create) throw new RuntimeException('خواندن ساختار جدول برای پشتیبان ناموفق بود.');
+                $createSql = array_values($create)[1];
+                $writer->write("DROP TABLE IF EXISTS `$escapedTable`;\n$createSql;\n\n");
+                $generated = array_column($db->select("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND GENERATION_EXPRESSION <> ''", [$table]), 'COLUMN_NAME');
+                $stmt = $db->pdo()->query('SELECT * FROM `' . $escapedTable . '`');
+                while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
+                    foreach ($generated as $column) unset($row[$column]);
+                    $columns = array_map(fn($column) => '`' . str_replace('`', '``', $column) . '`', array_keys($row));
+                    $values = array_map(function ($value) use ($db) {
+                        if ($value === null) return 'NULL';
+                        $quoted = $db->pdo()->quote((string) $value);
+                        if ($quoted === false) throw new RuntimeException('آماده‌سازی مقدار برای پشتیبان ناموفق بود.');
+                        return $quoted;
+                    }, array_values($row));
+                    $writer->write('INSERT INTO `' . $escapedTable . '` (' . implode(',', $columns) . ') VALUES (' . implode(',', $values) . ");\n");
+                }
+                $writer->write("\n");
             }
-            fwrite($handle, "\n");
+            $writer->write("SET FOREIGN_KEY_CHECKS=1;\n");
+            $writer->flush();
+            $closed = fclose($handle);
+            $handle = null;
+            if (!$closed) throw new RuntimeException('بستن فایل پشتیبان ناموفق بود.');
+            if (file_exists($path) || is_link($path) || !@rename($temporary, $path)) throw new RuntimeException('نهایی‌سازی فایل پشتیبان ناموفق بود.');
+            return $path;
+        } catch (\Throwable $e) {
+            if (is_resource($handle)) @fclose($handle);
+            if (is_file($temporary)) @unlink($temporary);
+            throw $e;
         }
-        fwrite($handle, "SET FOREIGN_KEY_CHECKS=1;\n");
-        fclose($handle);
-        chmod($path, 0640);
-        return $path;
     }
 
     public function restore(string $path, string $confirmation): string

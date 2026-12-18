@@ -138,5 +138,20 @@ test('Exact rial arithmetic rejects invalid scales, negative inputs and overflow
     }
 });
 
+test('Backup writer detects failed writes and flushes', function () {
+    $stream = fopen('php://temp', 'w+b');
+    $writer = new \Dayakesht\Services\BackupStreamWriter($stream);
+    $writer->write('backup'); $writer->write(' data'); $writer->flush(); rewind($stream);
+    assertSameValue('backup data', stream_get_contents($stream)); fclose($stream);
+    $readOnly = fopen(__FILE__, 'rb');
+    $thrown = false; try { (new \Dayakesht\Services\BackupStreamWriter($readOnly))->write('cannot write'); } catch (RuntimeException) { $thrown = true; }
+    fclose($readOnly); assertTrueValue($thrown, 'read-only stream accepted a write');
+    if (is_writable('/dev/full')) {
+        $full = fopen('/dev/full', 'wb'); $thrown = false;
+        try { $writer = new \Dayakesht\Services\BackupStreamWriter($full); $writer->write(str_repeat('x', 16384)); $writer->flush(); } catch (RuntimeException) { $thrown = true; }
+        @fclose($full); assertTrueValue($thrown, 'full-device write did not fail');
+    }
+});
+
 echo "\n{$tests} tests, " . count($failures) . " failure(s).\n";
 exit($failures ? 1 : 0);
