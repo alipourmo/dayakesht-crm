@@ -1,0 +1,27 @@
+name: Generate PHP dependency lock for review
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/php-lock-generation.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql, mbstring, dom, xml, zip, gd
+          tools: composer:v2
+          coverage: none
+      - name: Resolve dependencies without installing
+        run: composer update --no-install --no-interaction --no-progress
+      - name: Publish lock content as reviewable annotations
+        run: |
+          php -r '$s=base64_encode(file_get_contents("composer.lock")); foreach (str_split($s, 6000) as $i=>$part) printf("::notice title=Lock part %04d::%s\n", $i, $part);'
