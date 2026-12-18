@@ -93,18 +93,32 @@ final class BackupService
 
     public function files(): array
     {
-        $files = glob($this->directory . '/dayakesht-*.sql') ?: [];
+        $files = [];
+        foreach (glob($this->directory . '/dayakesht-*.sql') ?: [] as $candidate) {
+            try {
+                $files[] = $this->pathFor(basename($candidate));
+            } catch (RuntimeException $e) {
+                // Ignore unexpected files and symlinks, including for cron retention.
+            }
+        }
         usort($files, fn($a, $b) => filemtime($b) <=> filemtime($a));
         return $files;
     }
 
     public function pathFor(string $basename): string
     {
-        $path = $this->directory . '/' . basename($basename);
-        if (!is_file($path)) {
-            throw new RuntimeException('فایل یافت نشد.');
+        // Only named backup files directly in exports are downloadable or
+        // eligible as server-side restore sources. Never normalize traversal.
+        if (!preg_match('/\Adayakesht-[A-Za-z0-9_-]+\.sql\z/D', $basename)) {
+            throw new RuntimeException('فایل پشتیبان معتبر نیست.');
         }
-        return $path;
+        $directory = realpath($this->directory);
+        $path = $this->directory . '/' . $basename;
+        $real = realpath($path);
+        if ($directory === false || $real === false || is_link($path) || dirname($real) !== $directory || !is_file($real)) {
+            throw new RuntimeException('فایل پشتیبان معتبر نیست.');
+        }
+        return $real;
     }
 
     private function splitSql(string $sql): array
