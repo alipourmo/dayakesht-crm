@@ -77,6 +77,31 @@ try {
     $invoices->cancel($partnerInvoice, 'isolated test cancellation');
     $check($db->value('SELECT status FROM commission_calculations WHERE invoice_id = ?', [$partnerInvoice]) === 'reversed', 'invoice cancellation reverses commission');
     $check($ledger->partyBalance($party, '1201') === 0, 'partner invoice cancellation reverses receivable');
+
+    $creditInvoice = $invoices->createDraft([
+        'party_id' => $party, 'channel' => 'direct', 'partner_id' => null,
+        'issue_date' => '2026-01-07', 'due_date' => null,
+    ], [['title' => 'credit note fixture', 'quantity' => 1, 'unit_price' => 100000]]);
+    $invoices->issue($creditInvoice);
+    $invoices->creditNote($creditInvoice, 25000, 'isolated credit correction');
+    $check($invoices->amounts($creditInvoice)['due'] === 75000, 'credit note reduces amount due');
+    $check($ledger->partyBalance($party, '1201') === 75000, 'credit note adjusts receivable ledger');
+    $rejected = false;
+    try { $invoices->cancel($creditInvoice, 'must use correction'); } catch (RuntimeException $e) { $rejected = true; }
+    $check($rejected, 'credited invoice cannot be cancelled directly');
+
+    $paymentData = [
+        'party_id' => $party, 'amount' => 12000, 'method' => 'cash',
+        'payment_date' => '2026-01-08 12:00:00', 'tracking_number' => 'CI-PAY-' . bin2hex(random_bytes(6)),
+    ];
+    $outgoing = $payments->createPayment($paymentData);
+    $rejected = false;
+    try { $payments->createPayment($paymentData); } catch (InvalidArgumentException $e) { $rejected = true; }
+    $check($rejected, 'duplicate outgoing payment tracking rejected');
+    $payments->post($outgoing);
+    $check($db->value('SELECT status FROM payments WHERE id = ?', [$outgoing]) === 'posted', 'outgoing payment posted');
+    $payments->void($outgoing, 'isolated payment reversal');
+    $check($db->value('SELECT status FROM payments WHERE id = ?', [$outgoing]) === 'void', 'outgoing payment reversed');
     $unbalanced = (int) $db->value('SELECT COUNT(*) FROM (SELECT journal_entry_id FROM journal_lines GROUP BY journal_entry_id HAVING SUM(debit) <> SUM(credit)) AS unbalanced');
     $check($unbalanced === 0, 'all journal entries balanced');
     echo "$checks checks passed; rolling back fixtures.\n";
