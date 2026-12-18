@@ -21,6 +21,8 @@ try {
     $permission = 'test.' . $tag;
     $permissionId = $db->insert('permissions', ['code' => $permission, 'name' => 'RBAC test', 'module' => 'test']);
     $db->insert('user_roles', ['user_id' => $userId, 'role_id' => $roleId]);
+    $db->update('users', ['name' => 'Updated RBAC test'], 'id = ? AND username = ?', [$userId, 'test_' . $tag]);
+    $check($db->value('SELECT name FROM users WHERE id = ?', [$userId]) === 'Updated RBAC test', 'update supports multiple positional WHERE parameters');
     $_SESSION = ['user_id' => $userId, 'permissions' => ['*']];
 
     $check(!\Dayakesht\Core\Auth::can($permission), 'old session wildcard cannot grant access');
