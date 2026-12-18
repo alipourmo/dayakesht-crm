@@ -72,6 +72,8 @@ jobs:
           composer audit --no-interaction
       - name: Verify exact arithmetic reference vectors
         run: python3 tests/fixtures/generate_exact_rial_math.py
+      - name: Test invoice price preview safety
+        run: node tests/invoice_form_preview.js
       - name: Run unit tests
         run: composer test
       - name: Report financial precision release gate

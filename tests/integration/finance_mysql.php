@@ -171,6 +171,13 @@ try {
     $unit = $db->insert('units', ['code' => 'ci-ratio-unit', 'name' => 'CI unit']);
     $product = $db->insert('products', ['code' => 'ci-ratio-product', 'name' => 'CI product', 'created_at' => now()]);
     $variant = $db->insert('product_variants', ['product_id' => $product, 'unit_id' => $unit, 'sku' => 'ci-ratio-sku', 'title' => 'CI variant', 'created_at' => now()]);
+    $consumerList = $db->value("SELECT id FROM price_lists WHERE code = 'consumer'");
+    if (!$consumerList) $consumerList = $db->insert('price_lists', ['code' => 'consumer', 'name' => 'Consumer']);
+    $db->insert('product_prices', ['variant_id' => $variant, 'price_list_id' => $consumerList, 'price' => 12345, 'starts_on' => '2025-01-01', 'ends_on' => '2025-12-31', 'created_at' => now()]);
+    $db->insert('product_prices', ['variant_id' => $variant, 'price_list_id' => $consumerList, 'price' => 54321, 'starts_on' => '2026-01-01', 'created_at' => now()]);
+    $historical = $invoices->createDraft(['party_id' => $party, 'channel' => 'direct', 'issue_date' => '2025-06-01'], [['variant_id' => $variant, 'quantity' => '1', 'unit_price' => '']]);
+    $manual = $invoices->createDraft(['party_id' => $party, 'channel' => 'direct', 'issue_date' => '2025-06-01'], [['variant_id' => $variant, 'quantity' => '1', 'unit_price' => 77777]]);
+    $check((int) $db->value('SELECT unit_price FROM invoice_items WHERE invoice_id = ?', [$historical]) === 12345 && (int) $db->value('SELECT unit_price FROM invoice_items WHERE invoice_id = ?', [$manual]) === 77777, 'blank product price uses invoice date while manual price remains unchanged');
     $db->insert('commission_rules', ['name' => 'CI product ratio', 'partner_id' => $specificPartner, 'product_id' => $product, 'channel' => 'partner', 'calculation_type' => 'percent_sales', 'rate' => '10.0000', 'starts_on' => '2025-01-01', 'created_at' => now()]);
     $ratioParty = $db->insert('parties', ['name' => 'Discount ratio customer', 'created_at' => now()]);
     $discountInvoice = $invoices->createDraft(['party_id' => $ratioParty, 'channel' => 'partner', 'partner_id' => $specificPartner, 'issue_date' => '2026-01-07', 'due_date' => null, 'discount_total' => 7514428530583057], [
