@@ -534,6 +534,32 @@ try:
         assert request(finance, f'/checks/{check_id}/transition', invalid_transition)[0] == 302
         assert 'تاریخ رویداد چک شمسی معتبر نیست'.encode() in request(finance, f'/checks/{check_id}')[1]
         subprocess.run(['php', 'tests/integration/http_check_verify.php', check_id, str(fixture['party'])], check=True)
+        # Expense input must not silently become zero or today's date.
+        assert request(checks_only, '/expenses', urllib.parse.urlencode({'_token': checks_csrf}).encode())[0] == 403
+        expense_state = ['php', 'tests/integration/http_expense_state.php', str(fixture['user_ids']['finance']), str(fixture['expense_category'])]
+        before_expense = json.loads(subprocess.check_output(expense_state))
+        expense_fields = {'_token': finance_csrf, 'title': 'HTTP expense test', 'category_id': fixture['expense_category'], 'amount': '100.05', 'expense_date': '1404/10/11', 'payment_method': 'cash', 'party_id': '', 'receipt_number': '', 'notes': ''}
+        invalid_expenses = [('amount', 'abc', 'مبلغ هزینه معتبر نیست'), ('amount', '0.01', 'مبلغ هزینه کمتر از حد قابل ثبت است'), ('amount', '-1', 'مبلغ هزینه معتبر نیست'), ('expense_date', '1402/12/30', 'تاریخ هزینه شمسی معتبر نیست'), ('expense_date', '', 'تاریخ هزینه شمسی معتبر نیست'), ('category_id', fixture['inactive_expense_category'], 'دسته‌بندی هزینه معتبر نیست'), ('party_id', '-1', 'طرف حساب معتبر نیست'), ('payment_method', 'unknown', 'روش پرداخت معتبر نیست'), ('title', '', 'عنوان هزینه الزامی است')]
+        for field, value, message in invalid_expenses:
+            invalid = expense_fields.copy(); invalid[field] = value
+            status, _, headers = request(finance, '/expenses', urllib.parse.urlencode(invalid).encode())
+            assert status == 302 and '/expenses/create' in headers.get('Location', '')
+            assert message.encode() in request(finance, '/expenses/create')[1]
+            assert json.loads(subprocess.check_output(expense_state)) == before_expense, f'Invalid expense {field} changed state'
+        invalid = expense_fields.copy(); del invalid['amount']; invalid['amount[]'] = '1'
+        assert request(finance, '/expenses', urllib.parse.urlencode(invalid).encode())[0] == 302
+        assert json.loads(subprocess.check_output(expense_state)) == before_expense
+        expense_fields.update({'amount': '۱۰۰.۰۵', 'expense_date': '۱۴۰۴/۱۰/۱۱'})
+        assert request(finance, '/expenses', urllib.parse.urlencode(expense_fields).encode())[0] == 302
+        draft = json.loads(subprocess.check_output(expense_state))
+        assert draft['count'] == before_expense['count'] + 1 and int(draft['expense']['amount']) == 1001 and draft['expense']['expense_date'] == '2026-01-01' and draft['expense']['status'] == 'draft' and draft['journal_count'] == 0
+        expense_id = draft['expense']['id']
+        post_expense = urllib.parse.urlencode({'_token': finance_csrf}).encode()
+        assert request(finance, f'/expenses/{expense_id}/post', post_expense)[0] == 302
+        posted = json.loads(subprocess.check_output(expense_state))
+        assert posted['expense']['status'] == 'posted' and posted['expense']['journal_entry_id'] and posted['journal_count'] == 1 and posted['post_audit'] == 1
+        assert request(finance, f'/expenses/{expense_id}/post', post_expense)[0] == 302
+        assert json.loads(subprocess.check_output(expense_state)) == posted, 'Repeated expense posting changed state'
         # Keep two sessions open while the underlying role changes, as on a real host.
         second_session = client()
         second_csrf, second_page = login(second_session, fixture['users']['sample'], case_path)
