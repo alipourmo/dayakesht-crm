@@ -24,4 +24,4 @@ jobs:
         run: composer update --no-install --no-interaction --no-progress
       - name: Publish lock content as reviewable annotations
         run: |
-          php -r '$s=base64_encode(file_get_contents("composer.lock")); foreach (str_split($s, 3000) as $i=>$part) printf("::notice title=Lock part %04d::%s\n", $i, $part);'
+          php -r '$s=base64_encode(gzencode(file_get_contents("composer.lock"), 9)); foreach (str_split($s, 3000) as $i=>$part) printf("::notice title=Lock part %04d::%s\n", $i, $part);'
