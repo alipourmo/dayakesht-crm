@@ -94,6 +94,7 @@ final class CommissionService
     public function updateEligibilityForInvoice(int $invoiceId): void
     {
         $db = App::db();
+        if (!$db->pdo()->inTransaction()) throw new \LogicException('Commission eligibility update requires a transaction.');
         $calc = $db->one('SELECT * FROM commission_calculations WHERE invoice_id = ? FOR UPDATE', [$invoiceId]);
         if (!$calc || $calc['status'] === 'reversed') {
             return;
@@ -101,8 +102,20 @@ final class CommissionService
         if ($calc['policy'] === 'invoice') {
             $eligible = (int) $calc['accrued_amount'] + (int) $calc['adjusted_amount'];
         } else {
-            $invoice = $db->one('SELECT grand_total FROM invoices WHERE id = ?', [$invoiceId]);
-            $allocated = (int) $db->value('SELECT COALESCE(SUM(CASE WHEN p.method <> "cheque" THEN pa.amount WHEN EXISTS (SELECT 1 FROM checks c WHERE c.payment_id = p.id AND c.status = "cleared") THEN pa.amount ELSE 0 END),0) FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE pa.invoice_id = ? AND p.status = "posted"', [$invoiceId]);
+            $invoice = $db->one('SELECT grand_total FROM invoices WHERE id = ? FOR UPDATE', [$invoiceId]);
+            $allocated = 0;
+            $rows = $db->select('SELECT pa.amount, p.id payment_id, p.method FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE pa.invoice_id = ? AND p.status = "posted" FOR UPDATE', [$invoiceId]);
+            foreach ($rows as $row) {
+                $counts = $row['method'] !== 'cheque';
+                if (!$counts) {
+                    // Locking reads see current cheque states rather than the
+                    // snapshot that may predate the latest clearing event.
+                    foreach ($db->select('SELECT status FROM checks WHERE payment_id = ? FOR UPDATE', [$row['payment_id']]) as $check) {
+                        if ($check['status'] === 'cleared') { $counts = true; break; }
+                    }
+                }
+                if ($counts) $allocated = ExactRialMath::addRials($allocated, (int) $row['amount']);
+            }
             $denominator = max(1, (int) $invoice['grand_total']);
             // Preserve the existing capped collection ratio and floor policy,
             // without an intermediate float or an overflowing integer product.

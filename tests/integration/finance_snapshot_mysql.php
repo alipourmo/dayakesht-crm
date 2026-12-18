@@ -51,3 +51,32 @@ try {
 } finally {
     if (is_resource($proc)) { proc_terminate($proc); proc_close($proc); }
 }
+
+// A second stale transaction may validly post a remaining allocation. Both
+// status and commission eligibility must reflect the first committed receipt.
+$partner = $db->insert('parties', ['name' => 'Snapshot commission partner', 'created_at' => now()]);
+$db->insert('party_roles', ['party_id' => $partner, 'role_code' => 'sales_partner', 'created_at' => now()]);
+$db->insert('commission_rules', ['name' => 'Snapshot commission', 'partner_id' => $partner, 'channel' => 'partner', 'calculation_type' => 'percent_sales', 'rate' => '10.0000', 'starts_on' => '2025-01-01', 'created_at' => now()]);
+$invoice2 = $invoices->createDraft(['party_id' => $party, 'channel' => 'partner', 'partner_id' => $partner, 'issue_date' => '2026-01-01', 'due_date' => null], [['title' => 'Snapshot eligibility', 'quantity' => '1', 'unit_price' => 100000]]);
+$invoices->issue($invoice2);
+$data['amount'] = 50000;
+$receiptA = $payments->createReceipt($data, [$invoice2 => 50000]);
+$receiptB = $payments->createReceipt($data, [$invoice2 => 50000]);
+$proc = proc_open([PHP_BINARY, __FILE__, 'worker', (string) $receiptB, (string) $invoice2], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+if (!is_resource($proc)) throw new RuntimeException('Could not start second worker');
+stream_set_timeout($pipes[1], 30);
+try {
+    if (trim((string) fgets($pipes[1])) !== 'READY') throw new RuntimeException('Second worker snapshot was not ready');
+    $payments->post($receiptA);
+    fwrite($pipes[0], "GO\n"); fclose($pipes[0]);
+    $out = trim((string) stream_get_contents($pipes[1])); $err = stream_get_contents($pipes[2]);
+    fclose($pipes[1]); fclose($pipes[2]);
+    $exit = proc_close($proc); $proc = null;
+    if ($exit !== 0 || $out !== 'POSTED') throw new RuntimeException("Valid stale transaction failed: $out $err");
+    if ($db->value('SELECT status FROM invoices WHERE id = ?', [$invoice2]) !== 'paid') throw new RuntimeException('Invoice status ignored committed receipt');
+    $calc = $db->one('SELECT policy, accrued_amount, eligible_amount FROM commission_calculations WHERE invoice_id = ?', [$invoice2]);
+    if (!$calc || $calc['policy'] !== 'collection' || (int) $calc['accrued_amount'] !== 10000 || (int) $calc['eligible_amount'] !== 10000) throw new RuntimeException('Commission eligibility ignored committed receipt');
+    echo "PASS: stale snapshot uses current invoice status and collection eligibility\n";
+} finally {
+    if (is_resource($proc)) { proc_terminate($proc); proc_close($proc); }
+}

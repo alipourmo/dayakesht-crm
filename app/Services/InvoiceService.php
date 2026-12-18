@@ -227,11 +227,12 @@ final class InvoiceService
     public function refreshStatus(int $invoiceId): void
     {
         $db = App::db();
-        $invoice = $db->one('SELECT status FROM invoices WHERE id = ?', [$invoiceId]);
+        if (!$db->pdo()->inTransaction()) throw new \LogicException('Invoice status update requires a transaction.');
+        $invoice = $db->one('SELECT status FROM invoices WHERE id = ? FOR UPDATE', [$invoiceId]);
         if (!$invoice || in_array($invoice['status'], ['draft','cancelled'], true)) {
             return;
         }
-        $amounts = $this->amounts($invoiceId);
+        $amounts = $this->amounts($invoiceId, true);
         $status = $amounts['due'] === 0 ? 'paid' : (($amounts['allocated'] > 0 || $amounts['credited'] > 0) ? 'partial' : 'issued');
         if ($status !== $invoice['status']) {
             $db->update('invoices', ['status' => $status, 'updated_at' => now()], 'id = ?', [$invoiceId]);
