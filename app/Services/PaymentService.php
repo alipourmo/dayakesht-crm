@@ -57,7 +57,7 @@ final class PaymentService
                     if (in_array($invoice['status'], ['draft', 'cancelled'], true)) {
                         throw new InvalidArgumentException('دریافت را نمی‌توان به فاکتور پیش‌نویس یا لغوشده تخصیص داد.');
                     }
-                    $due = $this->invoices->amounts((int) $invoice['id'])['due'];
+                    $due = $this->invoices->amounts((int) $invoice['id'], true)['due'];
                     if ((int) $allocation['amount'] > $due) {
                         throw new InvalidArgumentException('تخصیص بیشتر از مانده فاکتور ' . ($invoice['number'] ?: $invoice['id']) . ' است.');
                     }

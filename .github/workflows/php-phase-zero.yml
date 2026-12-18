@@ -101,6 +101,17 @@ jobs:
             printf '::error::%s\n' "$(printf '%s' "$output" | tail -c 1600 | tr '\n\r' '  ')"
           fi
           exit "$result"
+      - name: Test stale transaction allocation safety
+        timeout-minutes: 3
+        run: |
+          set +e
+          output=$(php tests/integration/finance_snapshot_mysql.php 2>&1)
+          result=$?
+          printf '%s\n' "$output"
+          if [ "$result" -ne 0 ]; then
+            printf '::error::%s\n' "$(printf '%s' "$output" | tail -c 1600 | tr '\n\r' '  ')"
+          fi
+          exit "$result"
       - name: Test consultation creation on MySQL
         run: |
           set +e

@@ -180,7 +180,7 @@ final class InvoiceService
             if (!$invoice || !in_array($invoice['status'], ['issued','partial','paid'], true)) {
                 throw new RuntimeException('برای این فاکتور نمی‌توان سند اصلاحی ثبت کرد.');
             }
-            $amounts = $this->amounts($invoiceId);
+            $amounts = $this->amounts($invoiceId, true);
             $remainingCreditable = (int) $invoice['grand_total'] - $amounts['credited'];
             if ($amount <= 0 || $amount > $remainingCreditable) {
                 throw new InvalidArgumentException('مبلغ سند اصلاحی نباید از مبلغ قابل اصلاح فاکتور بیشتر باشد.');
@@ -200,12 +200,26 @@ final class InvoiceService
         });
     }
 
-    public function amounts(int $invoiceId): array
+    public function amounts(int $invoiceId, bool $current = false): array
     {
         $db = App::db();
-        $invoice = $db->one('SELECT grand_total, status FROM invoices WHERE id = ?', [$invoiceId]);
-        $allocated = (int) $db->value('SELECT COALESCE(SUM(pa.amount),0) FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE pa.invoice_id = ? AND p.status = "posted"', [$invoiceId]);
-        $credited = (int) $db->value('SELECT COALESCE(SUM(amount),0) FROM credit_notes WHERE invoice_id = ?', [$invoiceId]);
+        if ($current && !$db->pdo()->inTransaction()) throw new \LogicException('Current financial balance requires a transaction.');
+        $invoice = $db->one('SELECT grand_total, status FROM invoices WHERE id = ?' . ($current ? ' FOR UPDATE' : ''), [$invoiceId]);
+        if ($current) {
+            // InnoDB consistent reads can retain a snapshot older than the invoice
+            // lock. Locking reads observe committed allocations and credits now.
+            $allocated = 0;
+            foreach ($db->select('SELECT pa.amount FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE pa.invoice_id = ? AND p.status = "posted" FOR UPDATE', [$invoiceId]) as $row) {
+                $allocated = ExactRialMath::addRials($allocated, (int) $row['amount']);
+            }
+            $credited = 0;
+            foreach ($db->select('SELECT amount FROM credit_notes WHERE invoice_id = ? FOR UPDATE', [$invoiceId]) as $row) {
+                $credited = ExactRialMath::addRials($credited, (int) $row['amount']);
+            }
+        } else {
+            $allocated = (int) $db->value('SELECT COALESCE(SUM(pa.amount),0) FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE pa.invoice_id = ? AND p.status = "posted"', [$invoiceId]);
+            $credited = (int) $db->value('SELECT COALESCE(SUM(amount),0) FROM credit_notes WHERE invoice_id = ?', [$invoiceId]);
+        }
         $grand = (int) ($invoice['grand_total'] ?? 0);
         return ['grand' => $grand, 'allocated' => $allocated, 'credited' => $credited, 'due' => max(0, $grand - $allocated - $credited)];
     }
