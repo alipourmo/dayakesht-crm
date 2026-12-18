@@ -6,7 +6,7 @@ $_SESSION = [];
 $payments = new \Dayakesht\Services\PaymentService();
 $invoices = new \Dayakesht\Services\InvoiceService();
 
-if (($argv[1] ?? '') === 'worker') {
+if (in_array(($argv[1] ?? ''), ['worker', 'eligibility'], true)) {
     if (count($argv) !== 4 || !ctype_digit($argv[2]) || !ctype_digit($argv[3])) exit(2);
     if ($db->value('SELECT @@transaction_isolation') !== 'REPEATABLE-READ') throw new RuntimeException('Expected MySQL REPEATABLE READ');
     $db->pdo()->beginTransaction();
@@ -15,7 +15,11 @@ if (($argv[1] ?? '') === 'worker') {
     echo "READY\n"; flush();
     if (trim((string) fgets(STDIN)) !== 'GO') throw new RuntimeException('Worker not released');
     try {
-        $payments->post((int) $argv[2]);
+        if ($argv[1] === 'eligibility') {
+            (new \Dayakesht\Services\CommissionService())->updateEligibilityForInvoice((int) $argv[3]);
+        } else {
+            $payments->post((int) $argv[2]);
+        }
         $db->pdo()->commit();
         echo "POSTED\n";
     } catch (InvalidArgumentException $e) {
@@ -77,6 +81,29 @@ try {
     $calc = $db->one('SELECT policy, accrued_amount, eligible_amount FROM commission_calculations WHERE invoice_id = ?', [$invoice2]);
     if (!$calc || $calc['policy'] !== 'collection' || (int) $calc['accrued_amount'] !== 10000 || (int) $calc['eligible_amount'] !== 10000) throw new RuntimeException('Commission eligibility ignored committed receipt');
     echo "PASS: stale snapshot uses current invoice status and collection eligibility\n";
+} finally {
+    if (is_resource($proc)) { proc_terminate($proc); proc_close($proc); }
+}
+
+// An already-open snapshot must not undo eligibility after a cheque clears.
+$invoice3 = $invoices->createDraft(['party_id' => $party, 'channel' => 'partner', 'partner_id' => $partner, 'issue_date' => '2026-01-01', 'due_date' => null], [['title' => 'Snapshot cheque', 'quantity' => '1', 'unit_price' => 100000]]);
+$invoices->issue($invoice3);
+$chequePayment = $payments->createReceipt(['party_id' => $party, 'amount' => 40000, 'method' => 'cheque', 'payment_date' => '2026-01-01 12:00:00'], [$invoice3 => 40000]);
+$payments->post($chequePayment, ['number' => 'SNAPSHOT-' . bin2hex(random_bytes(5))]);
+$cheque = (int) $db->value('SELECT id FROM checks WHERE payment_id = ?', [$chequePayment]);
+$proc = proc_open([PHP_BINARY, __FILE__, 'eligibility', (string) $chequePayment, (string) $invoice3], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+if (!is_resource($proc)) throw new RuntimeException('Could not start cheque worker');
+stream_set_timeout($pipes[1], 30);
+try {
+    if (trim((string) fgets($pipes[1])) !== 'READY') throw new RuntimeException('Cheque worker snapshot was not ready');
+    (new \Dayakesht\Services\CheckService())->transition($cheque, 'cleared', ['event_date' => '2026-01-02 12:00:00']);
+    fwrite($pipes[0], "GO\n"); fclose($pipes[0]);
+    $out = trim((string) stream_get_contents($pipes[1])); $err = stream_get_contents($pipes[2]);
+    fclose($pipes[1]); fclose($pipes[2]);
+    $exit = proc_close($proc); $proc = null;
+    if ($exit !== 0 || $out !== 'POSTED') throw new RuntimeException("Cheque eligibility worker failed: $out $err");
+    if ((int) $db->value('SELECT eligible_amount FROM commission_calculations WHERE invoice_id = ?', [$invoice3]) !== 4000) throw new RuntimeException('Stale snapshot lost cheque clearing eligibility');
+    echo "PASS: stale snapshot keeps cleared cheque eligibility\n";
 } finally {
     if (is_resource($proc)) { proc_terminate($proc); proc_close($proc); }
 }
