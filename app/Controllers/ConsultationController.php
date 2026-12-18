@@ -2,6 +2,7 @@
 namespace Dayakesht\Controllers;
 
 use Dayakesht\Services\ConsultationService;
+use Dayakesht\Services\ConsultationFollowupService;
 use InvalidArgumentException;
 
 final class ConsultationController extends Controller
@@ -29,6 +30,26 @@ final class ConsultationController extends Controller
             $this->fail($e->getMessage(), 'consultations/create');
         }
         $this->success('پرونده مشاوره ثبت شد.', 'consultations/' . $id);
+    }
+
+    public function createFollowup(int $id): void
+    {
+        try {
+            (new ConsultationFollowupService())->create($id, (string) ($_POST['description'] ?? ''), (string) ($_POST['due_on'] ?? ''), $_POST['assigned_user_id'] ?? null);
+        } catch (InvalidArgumentException|\DomainException $e) {
+            $this->fail($e->getMessage(), 'consultations/' . $id);
+        }
+        $this->success('پیگیری ثبت شد.', 'consultations/' . $id);
+    }
+
+    public function finishFollowup(int $id, int $followup): void
+    {
+        try {
+            (new ConsultationFollowupService())->finish($id, $followup, (string) ($_POST['status'] ?? ''));
+        } catch (InvalidArgumentException|\DomainException $e) {
+            $this->fail($e->getMessage(), 'consultations/' . $id);
+        }
+        $this->success('وضعیت پیگیری ثبت شد.', 'consultations/' . $id);
     }
 
     public function updateDetails(int $id): void
@@ -80,11 +101,12 @@ final class ConsultationController extends Controller
         if (!$case) { http_response_code(404); $this->view('errors/404', ['title' => 'صفحه یافت نشد']); return; }
         $history = $this->db()->select('SELECT h.*, u.name user_name FROM consultation_status_history h LEFT JOIN users u ON u.id = h.changed_by WHERE h.consultation_id = ? ORDER BY h.created_at DESC, h.id DESC', [$id]);
         $assignees = [];
-        if (\Dayakesht\Core\Auth::can('consultations.assign')) {
+        if (\Dayakesht\Core\Auth::can('consultations.assign') || \Dayakesht\Core\Auth::can('consultations.manage_followups')) {
             $assignees = $this->db()->select("SELECT u.id, u.name FROM users u WHERE u.is_active = 1 AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id WHERE ur.user_id = u.id AND p.code IN ('*', 'consultations.view')) ORDER BY u.name");
         }
         $assignments = $this->db()->select('SELECT h.*, a.name from_name, b.name to_name, u.name actor_name FROM consultation_assignment_history h LEFT JOIN users a ON a.id = h.from_user_id LEFT JOIN users b ON b.id = h.to_user_id LEFT JOIN users u ON u.id = h.changed_by WHERE h.consultation_id = ? ORDER BY h.id DESC', [$id]);
         $notes = (new ConsultationService())->notes($id);
-        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes]);
+        $followups = $this->db()->select('SELECT f.*, u.name assignee_name FROM consultation_followups f JOIN users u ON u.id = f.assigned_user_id WHERE f.consultation_id = ? ORDER BY f.id DESC', [$id]);
+        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes, 'followups' => $followups]);
     }
 }

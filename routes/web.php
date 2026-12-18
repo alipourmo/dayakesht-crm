@@ -54,6 +54,8 @@ $router->post('/consultations/{id}/status', [ConsultationController::class, 'cha
 $router->post('/consultations/{id}/assign', [ConsultationController::class, 'assign'], 'consultations.assign');
 $router->post('/consultations/{id}/notes', [ConsultationController::class, 'addNote'], 'consultations.edit');
 $router->post('/consultations/{id}/update', [ConsultationController::class, 'updateDetails'], 'consultations.update');
+$router->post('/consultations/{id}/followups', [ConsultationController::class, 'createFollowup'], 'consultations.manage_followups');
+$router->post('/consultations/{id}/followups/{followup}', [ConsultationController::class, 'finishFollowup'], 'consultations.manage_followups');
 
 // محصولات
 $router->get('/products', [ProductController::class, 'index'], 'products.view');

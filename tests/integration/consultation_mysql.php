@@ -50,6 +50,21 @@ try {
     try { $service->updateDetails($id, $update); throw new RuntimeException('Update without view accepted'); } catch (DomainException $e) { /* expected */ }
     try { $service->addNote($id, 'note', 'No view access', false); throw new RuntimeException('Note without view access accepted'); } catch (DomainException $e) { /* expected */ }
     $grant('consultations.view');
+    $followups = new \Dayakesht\Services\ConsultationFollowupService();
+    try { $followups->create($id, 'Follow up', '1403/01/01', $user); throw new RuntimeException('Unauthorized followup accepted'); } catch (DomainException $e) { /* expected */ }
+    $grant('consultations.manage_followups');
+    foreach ([['', '1403/01/01', $user], ['Follow up', '1402/12/30', $user], ['Follow up', '1403/01/01', 999999999]] as [$desc, $due, $assignee]) {
+        try { $followups->create($id, $desc, $due, $assignee); throw new RuntimeException('Invalid followup accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    }
+    $followupId = $followups->create($id, 'Follow up test', '۱۴۰۳/۰۱/۰۱', $user);
+    $followup = $db->one('SELECT * FROM consultation_followups WHERE id = ?', [$followupId]);
+    if ($followup['status'] !== 'open' || $followup['due_on'] !== '2024-03-20' || (int) $followup['assigned_user_id'] !== $user) throw new RuntimeException('Followup details incorrect');
+    if ((int) $db->value('SELECT COUNT(*) FROM notification_recipients r JOIN notifications n ON n.id = r.notification_id WHERE n.event_key = ? AND r.user_id = ?', ['consultation-followup:' . $followupId, $user]) !== 1) throw new RuntimeException('Followup notification missing');
+    try { $followups->finish($id + 99999999, $followupId, 'done'); throw new RuntimeException('Wrong case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    try { $followups->finish($id, $followupId, 'open'); throw new RuntimeException('Invalid followup status accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    $followups->finish($id, $followupId, 'done');
+    try { $followups->finish($id, $followupId, 'cancelled'); throw new RuntimeException('Final followup changed'); } catch (InvalidArgumentException $e) { /* expected */ }
+    if ((int) $db->value('SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ? AND action IN (?,?)', ['consultation', $id, 'create_followup', 'finish_followup']) !== 2) throw new RuntimeException('Followup audit missing or duplicated');
     $invalidUpdate = $update; $invalidUpdate['request_type'] = 'invalid';
     try { $service->updateDetails($id, $invalidUpdate); throw new RuntimeException('Invalid update accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     $service->updateDetails($id, $update);
@@ -72,7 +87,7 @@ try {
     $service->assign($id, $user);
     $service->assign($id, $user);
     if ((int) $db->value('SELECT COUNT(*) FROM consultation_assignment_history WHERE consultation_id = ?', [$id]) !== 1) throw new RuntimeException('Assignment history duplicate');
-    if ((int) $db->value('SELECT COUNT(*) FROM notification_recipients r JOIN notifications n ON n.id = r.notification_id WHERE n.entity_type = ? AND n.entity_id = ? AND r.user_id = ?', ['consultation', $id, $user]) !== 1) throw new RuntimeException('Assignment notification missing or duplicated');
+    if ((int) $db->value('SELECT COUNT(*) FROM notification_recipients r JOIN notifications n ON n.id = r.notification_id WHERE n.entity_type = ? AND n.entity_id = ? AND r.user_id = ? AND n.type = ?', ['consultation', $id, $user, 'consultation_assigned']) !== 1) throw new RuntimeException('Assignment notification missing or duplicated');
     $service->changeStatus($id, 'reviewing', 'Review started');
     try { $service->changeStatus($id, 'closed'); throw new RuntimeException('Missing close permission was accepted'); } catch (DomainException $e) { /* expected */ }
     $grant('consultations.close');
@@ -82,6 +97,7 @@ try {
     $service->changeStatus($id, 'follow_up');
     $service->changeStatus($id, 'closed');
     try { $service->assign($id, null); throw new RuntimeException('Final case assignment was modified'); } catch (InvalidArgumentException $e) { /* expected */ }
+    try { $followups->create($id, 'Closed case', '1403/01/01', $user); throw new RuntimeException('Followup on final case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     try { $service->updateDetails($id, $update); throw new RuntimeException('Final case details were modified'); } catch (InvalidArgumentException $e) { /* expected */ }
     try { $service->addNote($id, 'follow_up', 'After closure', false); throw new RuntimeException('Note added to final case'); } catch (InvalidArgumentException $e) { /* expected */ }
     if ((int) $db->value('SELECT COUNT(*) FROM consultation_notes WHERE consultation_id = ?', [$id]) !== 2) throw new RuntimeException('Rejected note was persisted');

@@ -42,3 +42,13 @@
 <label class="form-label mt-2" for="edit_<?= e($field) ?>"><?= e($label) ?></label><select id="edit_<?= e($field) ?>" name="<?= e($field) ?>" class="form-select" required><?php foreach ($options as $key => $option): ?><option value="<?= e($key) ?>" <?= selected($case[$field], $key) ?>><?= e($option) ?></option><?php endforeach; ?></select>
 <?php endforeach; ?><button class="btn btn-primary mt-3">ذخیره تغییرات</button></form></div></div>
 <?php endif; ?>
+<?php $canManageFollowups = Auth::can('consultations.manage_followups') && !in_array($case['status'], ['resolved','closed','cancelled'], true); ?>
+<div class="card mt-3"><div class="card-header">پیگیری‌های زمان‌دار</div><div class="card-body">
+<?php if (!$followups): ?><p class="text-muted">پیگیری ثبت نشده است.</p><?php endif; ?>
+<?php foreach ($followups as $followup): ?><div class="border-bottom py-3"><strong><?= e(\Dayakesht\Services\ConsultationFollowupService::STATUSES[$followup['status']] ?? $followup['status']) ?></strong> — سررسید <?= e(jalali_date($followup['due_on'])) ?> — مسئول: <?= e($followup['assignee_name']) ?><p class="mt-2 mb-1" style="white-space:pre-wrap"><?= e($followup['description']) ?></p>
+<?php if ($canManageFollowups && $followup['status'] === 'open'): ?><form method="post" action="<?= e(url('consultations/'.$case['id'].'/followups/'.$followup['id'])) ?>"><?= csrf_field() ?><button name="status" value="done" class="btn btn-sm btn-outline-success">انجام شد</button> <button name="status" value="cancelled" class="btn btn-sm btn-outline-danger">لغو پیگیری</button></form><?php endif; ?></div><?php endforeach; ?>
+<?php if ($canManageFollowups): ?><form method="post" action="<?= e(url('consultations/'.$case['id'].'/followups')) ?>" class="mt-3"><?= csrf_field() ?>
+<label class="form-label" for="followup_description">شرح پیگیری</label><textarea id="followup_description" name="description" class="form-control" maxlength="2000" required></textarea>
+<label class="form-label mt-2" for="followup_due">تاریخ سررسید شمسی</label><input id="followup_due" name="due_on" class="form-control" placeholder="۱۴۰۵/۰۹/۱۲" required>
+<label class="form-label mt-2" for="followup_assignee">مسئول</label><select id="followup_assignee" name="assigned_user_id" class="form-select" required><option value="">انتخاب کنید</option><?php foreach ($assignees as $assignee): ?><option value="<?= (int) $assignee['id'] ?>"><?= e($assignee['name']) ?></option><?php endforeach; ?></select>
+<p class="small text-muted mt-2">اعلان تخصیص در پنل ایجاد می‌شود؛ یادآوری خودکار سررسید هنوز فعال نیست. گیرنده برای مشاهده اعلان به مجوز اعلان‌ها نیاز دارد.</p><button class="btn btn-primary">ثبت پیگیری</button></form><?php endif; ?></div></div>
