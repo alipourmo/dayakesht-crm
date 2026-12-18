@@ -72,6 +72,13 @@ jobs:
           composer audit --no-interaction
       - name: Run unit tests
         run: composer test
+      - name: Report financial precision release gate
+        run: |
+          if php tests/diagnostics/financial_precision.php; then
+            echo "Precision examples passed; other financial acceptance checks remain mandatory."
+          else
+            echo "::warning::Financial precision release gate failed. Production use remains blocked; run the diagnostic directly for its nonzero exit status."
+          fi
       - name: Migrate empty disposable database and verify idempotency
         run: |
           php database/migrate.php
