@@ -6,7 +6,7 @@ $_SESSION = [];
 $payments = new \Dayakesht\Services\PaymentService();
 $invoices = new \Dayakesht\Services\InvoiceService();
 
-if (in_array(($argv[1] ?? ''), ['worker', 'eligibility', 'race'], true)) {
+if (in_array(($argv[1] ?? ''), ['worker', 'eligibility', 'race', 'credit-race'], true)) {
     if (count($argv) !== 4 || !ctype_digit($argv[2]) || !ctype_digit($argv[3])) exit(2);
     if ($db->value('SELECT @@transaction_isolation') !== 'REPEATABLE-READ') throw new RuntimeException('Expected MySQL REPEATABLE READ');
     $db->pdo()->beginTransaction();
@@ -17,6 +17,8 @@ if (in_array(($argv[1] ?? ''), ['worker', 'eligibility', 'race'], true)) {
     try {
         if ($argv[1] === 'eligibility') {
             (new \Dayakesht\Services\CommissionService())->updateEligibilityForInvoice((int) $argv[3]);
+        } elseif ($argv[1] === 'credit-race') {
+            $invoices->creditNote((int) $argv[3], 60000, 'Concurrent disposable test');
         } else {
             $payments->post((int) $argv[2]);
         }
@@ -27,7 +29,7 @@ if (in_array(($argv[1] ?? ''), ['worker', 'eligibility', 'race'], true)) {
         echo "REJECTED\n";
     } catch (PDOException $e) {
         if ($db->pdo()->inTransaction()) $db->pdo()->rollBack();
-        if ($argv[1] !== 'race' || $e->getCode() !== '40001') throw $e;
+        if (!in_array($argv[1], ['race', 'credit-race'], true) || $e->getCode() !== '40001') throw $e;
         echo "DEADLOCK\n";
     }
     exit;
@@ -150,6 +152,42 @@ try {
     $journals = (int) $db->value('SELECT COUNT(*) FROM journal_entries WHERE event_key IN (?, ?)', ['payment:' . $raceIds[0] . ':post', 'payment:' . $raceIds[1] . ':post']);
     if ($journals !== 1) throw new RuntimeException('Concurrent race left duplicate journal');
     echo "PASS: concurrent receipts leave exactly one committed journal and correct balance\n";
+} finally {
+    foreach ($workers as $worker) if (is_resource($worker['proc'])) { proc_terminate($worker['proc']); proc_close($worker['proc']); }
+}
+
+// Parallel credit notes must not together exceed the original invoice.
+$invoice5 = $invoices->createDraft(['party_id' => $party, 'channel' => 'direct', 'partner_id' => null, 'issue_date' => '2026-01-01', 'due_date' => null], [['title' => 'Concurrent credits', 'quantity' => '1', 'unit_price' => 100000]]);
+$invoices->issue($invoice5);
+$workers = [];
+try {
+    for ($i = 0; $i < 2; $i++) {
+        $proc = proc_open([PHP_BINARY, __FILE__, 'credit-race', (string) $invoice5, (string) $invoice5], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (!is_resource($proc)) throw new RuntimeException('Could not start credit race worker');
+        stream_set_timeout($pipes[1], 60);
+        $workers[] = ['proc' => $proc, 'pipes' => $pipes];
+    }
+    foreach ($workers as $worker) {
+        if (trim((string) fgets($worker['pipes'][1])) !== 'READY') throw new RuntimeException('Credit race worker not ready');
+    }
+    foreach ($workers as $worker) { fwrite($worker['pipes'][0], "GO\n"); fclose($worker['pipes'][0]); }
+    $results = [];
+    foreach ($workers as &$worker) {
+        $out = trim((string) stream_get_contents($worker['pipes'][1]));
+        $err = stream_get_contents($worker['pipes'][2]);
+        fclose($worker['pipes'][1]); fclose($worker['pipes'][2]);
+        $exit = proc_close($worker['proc']); $worker['proc'] = null;
+        if ($exit !== 0 || !in_array($out, ['POSTED', 'REJECTED', 'DEADLOCK'], true)) throw new RuntimeException("Unexpected credit race result: $out $err");
+        $results[] = $out;
+    }
+    unset($worker);
+    if (count(array_filter($results, fn($result) => $result === 'POSTED')) !== 1) throw new RuntimeException('Concurrent credit race did not commit exactly once');
+    $amounts = $invoices->amounts($invoice5);
+    if ($amounts['credited'] !== 60000 || $amounts['due'] !== 40000) throw new RuntimeException('Concurrent credit balance incorrect');
+    if ((int) $db->value('SELECT COUNT(*) FROM credit_notes WHERE invoice_id = ?', [$invoice5]) !== 1) throw new RuntimeException('Concurrent credit records incorrect');
+    if ((int) $db->value('SELECT COUNT(*) FROM journal_entries WHERE source_type = ? AND source_id = ?', ['credit_note', $invoice5]) !== 1) throw new RuntimeException('Concurrent credit journals incorrect');
+    if ($db->value('SELECT status FROM invoices WHERE id = ?', [$invoice5]) !== 'partial') throw new RuntimeException('Concurrent credit invoice status incorrect');
+    echo "PASS: concurrent credit notes leave one correction and balanced remaining invoice\n";
 } finally {
     foreach ($workers as $worker) if (is_resource($worker['proc'])) { proc_terminate($worker['proc']); proc_close($worker['proc']); }
 }
