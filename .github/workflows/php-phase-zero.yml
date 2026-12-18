@@ -70,3 +70,5 @@ jobs:
           php -r '$pdo = new PDO("mysql:host=127.0.0.1;port=3306;dbname=dayakesht_test_ci;charset=utf8mb4", getenv("DB_USERNAME"), getenv("DB_PASSWORD"), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); $pdo->exec("CREATE TABLE dayakesht_test_safety (marker VARCHAR(32) PRIMARY KEY) ENGINE=InnoDB"); $pdo->exec("INSERT INTO dayakesht_test_safety (marker) VALUES (\x27disposable-only\x27)");'
       - name: Test RBAC against MySQL
         run: composer test:integration:rbac
+      - name: Test invoice, receipt and reversals against MySQL
+        run: php tests/integration/finance_mysql.php
