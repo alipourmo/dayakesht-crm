@@ -255,7 +255,8 @@ try:
         invalid_create['items[0][discount]'] = ',,,'
         status, _, invalid_headers = request(finance, '/invoices', urllib.parse.urlencode(invalid_create).encode())
         assert status == 302 and invalid_headers.get('Location', '').endswith('/invoices/create')
-        assert 'معتبر نیست'.encode() in request(finance, '/invoices/create')[1]
+        create_error = request(finance, '/invoices/create')[1]
+        assert 'معتبر نیست'.encode() in create_error and b'value=",,,"' in create_error and b'value="900719925474099.3"' in create_error
         status, _, headers = request(finance, '/invoices', urllib.parse.urlencode(precise_fields).encode())
         match = re.search(r'/invoices/(\d+)$', headers.get('Location', ''))
         assert status == 302 and match, 'Precise invoice was not created'
@@ -274,8 +275,19 @@ try:
             invalid_fields[field] = 'invalid money'
             assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(invalid_fields).encode())[0] == 302
             status, error_page, _ = request(finance, f'/invoices/{precise_id}/edit')
-            assert status == 200 and 'معتبر نیست'.encode() in error_page and 'اطلاعات را دوباره وارد'.encode() in error_page
+            assert status == 200 and 'معتبر نیست'.encode() in error_page and 'اطلاعات فرم را بررسی کنید'.encode() in error_page
             subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
+        restore_fields = precise_fields.copy()
+        restore_fields.update({'issue_date': '۱۴۰۴/۱۰/۱۱', 'due_date': '۱۴۰۵/۰۱/۰۱', 'shipping_cost': '123.4', 'discount_total': '2.5', 'items[0][unit_price]': 'bad<price>', 'items[0][discount]': '1.2', 'items[1][variant_id]': '', 'items[1][title]': 'Second <row>', 'items[1][quantity]': '2', 'items[1][unit_price]': '78.9', 'items[1][discount]': '0'})
+        assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(restore_fields).encode())[0] == 302
+        status, restored, _ = request(finance, f'/invoices/{precise_id}/edit')
+        assert status == 200 and '۱۴۰۴/۱۰/۱۱'.encode() in restored and b'value="123.4"' in restored and b'value="2.5"' in restored
+        assert b'value="bad&lt;price&gt;"' in restored and b'value="1.2"' in restored and b'value="Second &lt;row&gt;"' in restored and b'value="78.9"' in restored
+        subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
+        assert b'Second &lt;row&gt;' not in request(finance, f'/invoices/{precise_id}/edit')[1], 'Failed input was not consumed once'
+        assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(restore_fields).encode())[0] == 302
+        assert b'Second &lt;row&gt;' not in request(finance, '/invoices/create')[1], 'Failed input leaked to another form'
+        assert b'Second &lt;row&gt;' not in request(finance, f'/invoices/{precise_id}/edit')[1], 'Mismatched form did not discard stale input'
         invalid_fields = precise_fields.copy()
         del invalid_fields['shipping_cost']
         invalid_fields['shipping_cost[]'] = '1'

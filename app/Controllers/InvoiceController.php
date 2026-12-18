@@ -38,7 +38,7 @@ final class InvoiceController extends Controller
     public function create(): void
     {
         unset($_SESSION['_old']);
-        $this->view('invoices/form', ['title' => 'فاکتور جدید', 'invoice' => null, 'items' => [], 'formData' => $this->formData()]);
+        $this->view('invoices/form', ['title' => 'فاکتور جدید', 'invoice' => null, 'items' => [], 'formInput' => $this->takeInvoiceFormInput('invoices/create'), 'formData' => $this->formData()]);
     }
 
     public function store(): void
@@ -46,6 +46,7 @@ final class InvoiceController extends Controller
         try {
             $id = (new InvoiceService())->createDraft($this->invoiceData(), $this->invoiceItems());
             (new AuditService())->log('create', 'invoice', $id, null, null, 'ایجاد پیش‌نویس فاکتور');
+            unset($_SESSION['_invoice_form_input']);
             $this->success('پیش‌نویس فاکتور ذخیره شد.', 'invoices/' . $id);
         } catch (Throwable $e) {
             $this->invoiceFormFail($e->getMessage(), 'invoices/create');
@@ -76,6 +77,7 @@ final class InvoiceController extends Controller
         $this->view('invoices/form', [
             'title' => 'ویرایش پیش‌نویس', 'invoice' => $invoice,
             'items' => $this->db()->select('SELECT * FROM invoice_items WHERE invoice_id=? ORDER BY sort_order,id', [$id]),
+            'formInput' => $this->takeInvoiceFormInput('invoices/' . $id . '/edit'),
             'formData' => $this->formData(),
         ]);
     }
@@ -85,6 +87,7 @@ final class InvoiceController extends Controller
         try {
             (new InvoiceService())->updateDraft($id, $this->invoiceData(), $this->invoiceItems());
             (new AuditService())->log('update', 'invoice', $id, null, null, 'ویرایش پیش‌نویس فاکتور');
+            unset($_SESSION['_invoice_form_input']);
             $this->success('پیش‌نویس به‌روزرسانی شد.', 'invoices/' . $id);
         } catch (Throwable $e) {
             $this->invoiceFormFail($e->getMessage(), 'invoices/' . $id . '/edit');
@@ -196,11 +199,34 @@ final class InvoiceController extends Controller
 
     private function invoiceFormFail(string $message, string $path): never
     {
-        // The shared old-input mechanism stores raw toman values, while this
-        // form normally renders stored rials. Never silently rescale old input.
+        // Retain only form fields, in their original units; never store CSRF or
+        // treat raw toman/Jalali values as database rials/Gregorian dates.
+        $input = [];
+        foreach (['party_id', 'channel', 'partner_id', 'issue_date', 'due_date', 'notes', 'discount_total', 'shipping_cost', 'other_cost'] as $key) {
+            $input[$key] = is_string($_POST[$key] ?? null) ? $_POST[$key] : '';
+        }
+        $input['items'] = [];
+        foreach (is_array($_POST['items'] ?? null) ? $_POST['items'] : [] as $row) {
+            $safeRow = [];
+            foreach (['variant_id', 'title', 'quantity', 'unit_price', 'discount'] as $key) {
+                $safeRow[$key] = is_array($row) && is_string($row[$key] ?? null) ? $row[$key] : '';
+            }
+            $input['items'][] = $safeRow;
+        }
         unset($_SESSION['_old']);
-        flash('error', $message . ' تغییرات فرم ذخیره نشد؛ اطلاعات را دوباره وارد و بررسی کنید.');
+        $_SESSION['_invoice_form_input'] = ['path' => $path, 'input' => $input];
+        flash('error', $message . ' تغییرات ذخیره نشد؛ اطلاعات فرم را بررسی کنید.');
         redirect($path);
+    }
+
+    private function takeInvoiceFormInput(string $path): ?array
+    {
+        $saved = $_SESSION['_invoice_form_input'] ?? null;
+        // Consume once, even on a mismatch, so a different invoice cannot
+        // inherit stale data in a later visit or another tab.
+        unset($_SESSION['_invoice_form_input']);
+        if (!is_array($saved) || ($saved['path'] ?? null) !== $path) return null;
+        return $saved['input'];
     }
 
     /** Empty optional amounts remain zero; non-empty malformed input never silently becomes zero. */
