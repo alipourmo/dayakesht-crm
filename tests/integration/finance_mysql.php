@@ -111,6 +111,24 @@ try {
     $check($db->value('SELECT status FROM commission_calculations WHERE invoice_id = ?', [$partnerInvoice]) === 'reversed', 'invoice cancellation reverses commission');
     $check($ledger->partyBalance($party, '1201') === 0, 'partner invoice cancellation reverses receivable');
 
+    // The selected product receives a proportional invoice discount, rounded once.
+    $specificPartner = $db->insert('parties', ['name' => 'Discount ratio partner', 'created_at' => now()]);
+    $db->insert('party_roles', ['party_id' => $specificPartner, 'role_code' => 'sales_partner', 'created_at' => now()]);
+    $unit = $db->insert('units', ['code' => 'ci-ratio-unit', 'name' => 'CI unit']);
+    $product = $db->insert('products', ['code' => 'ci-ratio-product', 'name' => 'CI product', 'created_at' => now()]);
+    $variant = $db->insert('product_variants', ['product_id' => $product, 'unit_id' => $unit, 'sku' => 'ci-ratio-sku', 'title' => 'CI variant', 'created_at' => now()]);
+    $db->insert('commission_rules', ['name' => 'CI product ratio', 'partner_id' => $specificPartner, 'product_id' => $product, 'channel' => 'partner', 'calculation_type' => 'percent_sales', 'rate' => '10.0000', 'starts_on' => '2025-01-01', 'created_at' => now()]);
+    $ratioParty = $db->insert('parties', ['name' => 'Discount ratio customer', 'created_at' => now()]);
+    $discountInvoice = $invoices->createDraft(['party_id' => $ratioParty, 'channel' => 'partner', 'partner_id' => $specificPartner, 'issue_date' => '2026-01-07', 'due_date' => null, 'discount_total' => 7514428530583057], [
+        ['variant_id' => $variant, 'quantity' => '1', 'unit_price' => 3309307848026601],
+        ['title' => 'unmatched item', 'quantity' => '1', 'unit_price' => 5697891406714392],
+    ]);
+    $invoices->issue($discountInvoice);
+    $discountCalc = $db->one('SELECT basis_amount FROM commission_calculations WHERE invoice_id = ?', [$discountInvoice]);
+    $check($discountCalc !== null && (int) $discountCalc['basis_amount'] === 548454378885866, 'selected product discount allocation uses exact half-up ratio');
+    $invoices->cancel($discountInvoice, 'discount ratio reversal');
+    $check($ledger->partyBalance($ratioParty, '1201') === 0 && $db->value('SELECT status FROM commission_calculations WHERE invoice_id = ?', [$discountInvoice]) === 'reversed', 'discount ratio invoice and commission reverse');
+
     // Large collection and credit ratios: expected values use integer rational arithmetic.
     // Accrual itself still uses the existing floating-point formula and remains a release gate.
     $largeParty = $db->insert('parties', ['name' => 'Large ratio finance test', 'created_at' => now()]);

@@ -32,9 +32,12 @@ final class CommissionService
         if (!$matching) {
             return null;
         }
-        $selectedSales = array_sum(array_map(fn($item) => (int) $item['line_total'], $matching));
+        $selectedSales = 0;
+        foreach ($matching as $item) {
+            $selectedSales = ExactRialMath::addRials($selectedSales, (int) $item['line_total']);
+        }
         $invoiceSubtotal = max(1, (int) $invoice['subtotal']);
-        $allocatedInvoiceDiscount = (int) round((int) $invoice['discount_total'] * $selectedSales / $invoiceSubtotal);
+        $allocatedInvoiceDiscount = ExactRialMath::proportion((int) $invoice['discount_total'], $selectedSales, $invoiceSubtotal, 'half_up');
         $basis = max(0, $selectedSales - $allocatedInvoiceDiscount);
         $cost = (int) round(array_sum(array_map(fn($item) => (float) $item['quantity'] * (int) $item['cost_price'], $matching)));
         $profit = $basis - $cost;
