@@ -72,13 +72,16 @@ final class InvoiceService
         });
     }
 
-    public function updateDraft(int $invoiceId, array $data, array $items): void
+    public function updateDraft(int $invoiceId, array $data, array $items, int $expectedVersion): void
     {
         $db = App::db();
-        $db->transaction(function () use ($db, $invoiceId, $data, $items) {
+        $db->transaction(function () use ($db, $invoiceId, $data, $items, $expectedVersion) {
             $invoice = $db->one('SELECT * FROM invoices WHERE id = ? FOR UPDATE', [$invoiceId]);
             if (!$invoice || $invoice['status'] !== 'draft') {
                 throw new RuntimeException('فقط پیش‌نویس فاکتور قابل ویرایش است.');
+            }
+            if ($expectedVersion < 1 || (int) $invoice['version'] !== $expectedVersion) {
+                throw new RuntimeException('پیش‌نویس در نشست دیگری تغییر کرده است؛ ابتدا آخرین نسخه را بازبینی کنید.');
             }
             $this->assertParty($data['party_id'], $data['partner_id'] ?? null);
             $prepared = $this->prepareItems($items, (int) $data['party_id'], $data['issue_date'] ?? today());

@@ -54,7 +54,11 @@ try {
     $rejected = false;
     try { $invoices->issue($preciseId); } catch (RuntimeException $e) { $rejected = true; }
     $check($rejected && $db->value('SELECT status FROM invoices WHERE id = ?', [$preciseId]) === 'draft' && (int) $db->value('SELECT COUNT(*) FROM journal_entries WHERE source_type = ? AND source_id = ?', ['invoice', $preciseId]) === 0, 'legacy draft discrepancy blocks posting without ledger changes');
-    $invoices->updateDraft($preciseId, $preciseData, $preciseItems);
+    $invoices->updateDraft($preciseId, $preciseData, $preciseItems, 1);
+    $staleItems = [['title' => 'stale edit', 'quantity' => '1', 'unit_price' => 10000]];
+    $rejected = false;
+    try { $invoices->updateDraft($preciseId, $preciseData, $staleItems, 1); } catch (RuntimeException $e) { $rejected = true; }
+    $check($rejected && (int) $db->value('SELECT version FROM invoices WHERE id = ?', [$preciseId]) === 2 && (int) $db->value('SELECT grand_total FROM invoices WHERE id = ?', [$preciseId]) === 1111488388035039 && $db->value('SELECT title FROM invoice_items WHERE invoice_id = ?', [$preciseId]) === 'precision fixture', 'stale draft update rejected without replacing invoice lines');
     $invoices->issue($preciseId);
     $check($ledger->partyBalance($party, '1201') === 1111488388035039, 'reviewed precision invoice posts exact receivable');
     $precisePayment = $payments->createReceipt(['party_id' => $party, 'amount' => 40000, 'method' => 'cash', 'payment_date' => '2026-01-02 12:00:00', 'tracking_number' => 'precision-' . bin2hex(random_bytes(8))], [$preciseId => 40000]);
@@ -73,7 +77,7 @@ try {
     $rejected = false;
     try { $invoices->issue($lineId); } catch (RuntimeException $e) { $rejected = true; }
     $check($rejected && $db->value('SELECT status FROM invoices WHERE id = ?', [$lineId]) === 'draft' && (int) $db->value('SELECT COUNT(*) FROM journal_entries WHERE source_type = ? AND source_id = ?', ['invoice', $lineId]) === 0, 'line-level drift blocks posting even when grand total matches');
-    $invoices->updateDraft($lineId, $preciseData, $lineItems);
+    $invoices->updateDraft($lineId, $preciseData, $lineItems, 1);
     $invoices->issue($lineId);
     $invoices->cancel($lineId, 'line drift fixture cancellation');
     $check($ledger->partyBalance($party, '1201') === 0, 'reviewed line drift invoice reverses cleanly');

@@ -52,6 +52,12 @@ def token(body):
         raise AssertionError('CSRF token missing from rendered page')
     return match.group(1).decode()
 
+def invoice_version(c, path):
+    status, body, _ = request(c, path + '/edit')
+    match = re.search(rb'name="version" value="(\d+)"', body)
+    assert status == 200 and match, 'Invoice version missing'
+    return match.group(1).decode()
+
 def login(c, username, token_page):
     status, body, _ = request(c, '/login')
     assert status == 200
@@ -241,7 +247,7 @@ try:
         status, blocked_page, _ = request(finance, invoice_path)
         assert status == 200 and 'جمع پیش‌نویس با محاسبه دقیق متفاوت است'.encode() in blocked_page
         subprocess.run(['php', 'tests/integration/http_invoice_verify.php', str(fixture['invoice']), 'blocked'], check=True)
-        update_form = urllib.parse.urlencode({'_token': finance_csrf, 'party_id': fixture['party'], 'channel': 'direct', 'partner_id': '', 'issue_date': '1404/10/11', 'due_date': '', 'discount_total': '0', 'shipping_cost': '0', 'other_cost': '0', 'items[0][variant_id]': '', 'items[0][title]': 'HTTP invoice precision', 'items[0][quantity]': '0.1234', 'items[0][unit_price]': '1000', 'items[0][discount]': '0'}).encode()
+        update_form = urllib.parse.urlencode({'_token': finance_csrf, 'version': invoice_version(finance, invoice_path), 'party_id': fixture['party'], 'channel': 'direct', 'partner_id': '', 'issue_date': '1404/10/11', 'due_date': '', 'discount_total': '0', 'shipping_cost': '0', 'other_cost': '0', 'items[0][variant_id]': '', 'items[0][title]': 'HTTP invoice precision', 'items[0][quantity]': '0.1234', 'items[0][unit_price]': '1000', 'items[0][discount]': '0'}).encode()
         assert request(finance, invoice_path + '/update', update_form)[0] == 302
         status, reviewed_page, _ = request(finance, invoice_path)
         assert status == 200 and 'پیش‌نویس به‌روزرسانی شد'.encode() in reviewed_page
@@ -261,6 +267,34 @@ try:
         match = re.search(r'/invoices/(\d+)$', headers.get('Location', ''))
         assert status == 302 and match, 'Precise invoice was not created'
         precise_id = match.group(1)
+        precise_fields['version'] = invoice_version(finance, f'/invoices/{precise_id}')
+        subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
+        second_finance = client()
+        second_csrf, _ = login(second_finance, fixture['users']['finance'], f'/invoices/{precise_id}/edit')
+        old_version = invoice_version(second_finance, f'/invoices/{precise_id}')
+        assert old_version == precise_fields['version']
+        assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(precise_fields).encode())[0] == 302
+        stale_fields = precise_fields.copy()
+        stale_fields.update({'_token': second_csrf, 'version': old_version, 'items[0][unit_price]': '99'})
+        assert request(second_finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(stale_fields).encode())[0] == 302
+        conflict = request(second_finance, f'/invoices/{precise_id}/edit')[1]
+        assert 'پیش‌نویس در نشست دیگری تغییر کرده است'.encode() in conflict and 'نسخه قدیمی یا نامعتبر'.encode() in conflict
+        assert b'value="99"' in conflict and f'name="version" value="{old_version}"'.encode() in conflict
+        assert request(second_finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(stale_fields).encode())[0] == 302
+        request(second_finance, f'/invoices/{precise_id}/edit')
+        subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
+        precise_fields['version'] = invoice_version(finance, f'/invoices/{precise_id}')
+        assert precise_fields['version'] != old_version
+        for invalid_version in ('', '0', 'not-a-number'):
+            missing_version = precise_fields.copy()
+            missing_version['version'] = invalid_version
+            assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(missing_version).encode())[0] == 302
+            assert 'نسخه پیش‌نویس معتبر نیست'.encode() in request(finance, f'/invoices/{precise_id}/edit')[1]
+        missing_version = precise_fields.copy()
+        del missing_version['version']
+        missing_version['version[]'] = '1'
+        assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(missing_version).encode())[0] == 302
+        assert 'نسخه پیش‌نویس معتبر نیست'.encode() in request(finance, f'/invoices/{precise_id}/edit')[1]
         subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
         for date_field, invalid_date in [('issue_date', ''), ('issue_date', '1402/12/30'), ('issue_date', '9999/01/01'), ('due_date', '1404/07/31'), ('due_date', 'not-a-date')]:
             invalid_dates = precise_fields.copy()
@@ -286,8 +320,10 @@ try:
         valid_dates.update({'issue_date': '۱۴۰۴/۱۰/۱۱', 'due_date': '۱۴۰۵/۰۱/۰۱'})
         assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(valid_dates).encode())[0] == 302
         subprocess.run(['php', 'tests/integration/http_invoice_dates.php', precise_id, '2026-01-01', '2026-03-21'], check=True)
+        precise_fields['version'] = invoice_version(finance, f'/invoices/{precise_id}')
         assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(precise_fields).encode())[0] == 302
         subprocess.run(['php', 'tests/integration/http_invoice_dates.php', precise_id, '2026-01-01', 'null'], check=True)
+        precise_fields['version'] = invoice_version(finance, f'/invoices/{precise_id}')
         status, edit_page, _ = request(finance, f'/invoices/{precise_id}/edit')
         assert status == 200 and b'900719925474099.3' in edit_page, 'Edit form lost fractional rial'
         overflow_fields = precise_fields.copy()
@@ -324,6 +360,7 @@ try:
         persian_fields['items[0][unit_price]'] = '۹۰۰٬۷۱۹٬۹۲۵٬۴۷۴٬۰۹۹.۳'
         assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(persian_fields).encode())[0] == 302
         subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
+        precise_fields['version'] = invoice_version(finance, f'/invoices/{precise_id}')
         assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(precise_fields).encode())[0] == 302
         assert request(finance, f'/invoices/{precise_id}/issue', issue_form)[0] == 302
         subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_issued'], check=True)

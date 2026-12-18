@@ -85,7 +85,9 @@ final class InvoiceController extends Controller
     public function update(int $id): void
     {
         try {
-            (new InvoiceService())->updateDraft($id, $this->invoiceData(), $this->invoiceItems());
+            $version = filter_var($_POST['version'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 4294967295]]);
+            if ($version === false) throw new InvalidArgumentException('نسخه پیش‌نویس معتبر نیست؛ آخرین نسخه را باز کنید.');
+            (new InvoiceService())->updateDraft($id, $this->invoiceData(), $this->invoiceItems(), $version);
             (new AuditService())->log('update', 'invoice', $id, null, null, 'ویرایش پیش‌نویس فاکتور');
             unset($_SESSION['_invoice_form_input']);
             $this->success('پیش‌نویس به‌روزرسانی شد.', 'invoices/' . $id);
@@ -215,7 +217,7 @@ final class InvoiceController extends Controller
         // Retain only form fields, in their original units; never store CSRF or
         // treat raw toman/Jalali values as database rials/Gregorian dates.
         $input = [];
-        foreach (['party_id', 'channel', 'partner_id', 'issue_date', 'due_date', 'notes', 'discount_total', 'shipping_cost', 'other_cost'] as $key) {
+        foreach (['version', 'party_id', 'channel', 'partner_id', 'issue_date', 'due_date', 'notes', 'discount_total', 'shipping_cost', 'other_cost'] as $key) {
             $input[$key] = is_string($_POST[$key] ?? null) ? $_POST[$key] : '';
         }
         $input['items'] = [];
