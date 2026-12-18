@@ -119,6 +119,16 @@ try:
         result_form = urllib.parse.urlencode({'_token': sample_csrf, 'laboratory_request_id': request_match.group(1).decode(), 'entry_type': 'result', 'reported_on': '1403/01/01', 'result_text': 'RESULT-HTTP-PRIVATE-MARKER'}).encode()
         lab_only = client()
         lab_only_csrf, _ = login(lab_only, fixture['users']['lab_only'], case_path)
+        delivery_fields = {'_token': sample_csrf, 'laboratory_request_id': request_match.group(1).decode(), 'delivered_on': '1403/01/01', 'recipient_name': 'DELIVERY-HTTP-MARKER'}
+        delivery_form = urllib.parse.urlencode(delivery_fields).encode()
+        assert request(lab_only, case_path + '/lab-deliveries', delivery_form)[0] == 403
+        bad_csrf = dict(delivery_fields, _token='')
+        assert request(sample_client, case_path + '/lab-deliveries', urllib.parse.urlencode(bad_csrf).encode())[0] == 419
+        assert request(sample_client, case_path + '/lab-deliveries', delivery_form)[0] == 302
+        status, delivery_page, _ = request(sample_client, case_path)
+        assert status == 200 and b'DELIVERY-HTTP-MARKER' in delivery_page and 'ثبت تحویل نمونه'.encode() in delivery_page
+        status, limited_delivery_page, _ = request(lab_only, case_path)
+        assert status == 200 and b'DELIVERY-HTTP-MARKER' not in limited_delivery_page and 'ثبت تحویل نمونه'.encode() not in limited_delivery_page
         assert request(lab_only, case_path + '/lab-results', result_form)[0] == 403
         assert request(sample_client, case_path + '/lab-results', result_form)[0] == 302
         status, result_page, _ = request(sample_client, case_path)

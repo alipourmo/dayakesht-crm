@@ -96,6 +96,25 @@ try {
     if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'lab_request')) !== 0) throw new RuntimeException('Laboratory timeline event leaked');
     try { $labService->listForCase($id); throw new RuntimeException('Revoked lab access retained'); } catch (DomainException $e) { /* expected */ }
     $grant('lab_requests.view');
+    $deliveryService = new \Dayakesht\Services\LaboratoryDeliveryService();
+    try { $deliveryService->listForCase($id); throw new RuntimeException('Delivery visible without permission'); } catch (DomainException $e) { /* expected */ }
+    $grant('lab_deliveries.create');
+    try { $deliveryService->create($id, $labRequestId, '1403/01/01', 'Recipient'); throw new RuntimeException('Delivery create without view accepted'); } catch (DomainException $e) { /* expected */ }
+    $grant('lab_deliveries.view');
+    foreach ([[$labRequestId, '1402/12/29', 'Recipient'], [$labRequestId, '1499/01/01', 'Recipient'], [$labRequestId, '1403/01/01', ''], [$labRequestId, '1403/01/01', str_repeat('a', 191)]] as [$requestId, $date, $recipient]) {
+        try { $deliveryService->create($id, $requestId, $date, $recipient); throw new RuntimeException('Invalid delivery accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    }
+    try { $deliveryService->create($foreignCase, $labRequestId, '1403/01/01', 'Recipient'); throw new RuntimeException('Cross-case delivery accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    $deliveryId = $deliveryService->create($id, $labRequestId, '۱۴۰۳/۰۱/۰۱', 'Test recipient');
+    $delivery = $db->one('SELECT * FROM laboratory_deliveries WHERE id = ?', [$deliveryId]);
+    if ($delivery['delivered_on'] !== '2024-03-20' || $delivery['recipient_name'] !== 'Test recipient' || count($deliveryService->listForCase($id)) !== 1) throw new RuntimeException('Delivery details incorrect');
+    try { $deliveryService->create($id, $labRequestId, '1403/01/01', 'Duplicate'); throw new RuntimeException('Duplicate delivery accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    if ((int) $db->value('SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ? AND action = ?', ['consultation', $id, 'create_lab_delivery']) !== 1) throw new RuntimeException('Delivery audit missing');
+    if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'lab_delivery')) !== 1) throw new RuntimeException('Delivery timeline missing');
+    $db->execute('DELETE rp FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ? AND p.code = ?', [$role, 'lab_deliveries.view']);
+    if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'lab_delivery')) !== 0) throw new RuntimeException('Delivery timeline leaked');
+    try { $deliveryService->listForCase($id); throw new RuntimeException('Revoked delivery access retained'); } catch (DomainException $e) { /* expected */ }
+    $grant('lab_deliveries.view');
     $resultService = new \Dayakesht\Services\LaboratoryResultService();
     try { $resultService->listForCase($id); throw new RuntimeException('Result visible without permission'); } catch (DomainException $e) { /* expected */ }
     $grant('lab_results.create');
