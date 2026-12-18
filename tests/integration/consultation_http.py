@@ -107,8 +107,15 @@ try:
         assert request(sample_client, case_path + '/samples', sample_form)[0] == 302
         status, sample_page, _ = request(sample_client, case_path)
         assert status == 200 and b'SAMPLE-HTTP-MARKER' in sample_page and 'ثبت نمونه'.encode() in sample_page
-        sample_match = re.search(rb'<option value="(\d+)">SMP-', sample_page)
+        sample_match = re.search(rb'<option value="(\d+)">(SMP-[A-F0-9]+)', sample_page)
         assert sample_match, 'Sample choice missing from lab request form'
+        sample_code = sample_match.group(2).decode()
+        sample_index = '/consultations/samples?' + urllib.parse.urlencode({'q': sample_code, 'type': 'soil'})
+        assert request(allowed, sample_index)[0] == 403
+        status, sample_index_page, _ = request(sample_client, sample_index)
+        assert status == 200 and sample_code.encode() in sample_index_page and b'SAMPLE-HTTP-MARKER' not in sample_index_page
+        other_type = '/consultations/samples?' + urllib.parse.urlencode({'q': sample_code, 'type': 'water'})
+        assert sample_code.encode() not in request(sample_client, other_type)[1].split(b'<tbody>', 1)[1]
         lab_form = urllib.parse.urlencode({'_token': sample_csrf, 'sample_id': sample_match.group(1).decode(), 'laboratory_party_id': fixture['laboratory'], 'requested_tests': 'LAB-HTTP-MARKER', 'requested_on': '1403/01/01'}).encode()
         assert request(allowed, case_path + '/lab-requests', lab_form)[0] == 403
         assert request(sample_client, case_path + '/lab-requests', lab_form)[0] == 302
@@ -301,6 +308,8 @@ try:
         for active_client in (sample_client, second_session):
             status, page, _ = request(active_client, case_path)
             assert status == 200 and b'SAMPLE-HTTP-MARKER' not in page and b'LAB-HTTP-MARKER' not in page
+            assert request(active_client, sample_index)[0] == 403
+            assert request(active_client, lab_index)[0] == 403
         assert b'LAB-HTTP-MARKER' in request(lab_only, case_path)[1], 'Unrelated role was changed'
         mutate('grant', role_id, 'samples.view')
         mutate('grant', role_id, 'lab_results.view')
@@ -308,6 +317,7 @@ try:
             status, page, _ = request(active_client, case_path)
             assert status == 200 and b'RESULT-HTTP-PRIVATE-MARKER' in page
             assert request(active_client, f'/attachments/{result_attachment}')[0] == 200
+            assert request(active_client, sample_index)[0] == 200 and request(active_client, lab_index)[0] == 200
         mutate('disable', user_id, 'samples.view')
         for active_client in (sample_client, second_session):
             status, _, headers = request(active_client, case_path)

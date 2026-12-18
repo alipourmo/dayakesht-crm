@@ -23,6 +23,29 @@ final class ConsultationSampleService
         return App::db()->select('SELECT s.*, u.name creator_name FROM consultation_samples s LEFT JOIN users u ON u.id = s.created_by WHERE s.consultation_id = ? ORDER BY s.id DESC', [$caseId]);
     }
 
+    /** Index excludes description and all laboratory request/result data. */
+    public function search(string $search = '', string $type = '', int $page = 1): array
+    {
+        if (!$this->canView()) throw new DomainException('شما مجوز مشاهده نمونه‌ها را ندارید.');
+        $search = mb_substr(trim($search), 0, 100);
+        if ($type !== '' && !isset(self::TYPES[$type])) throw new InvalidArgumentException('نوع نمونه معتبر نیست.');
+        $conditions = []; $params = [];
+        if ($type !== '') { $conditions[] = 's.sample_type = ?'; $params[] = $type; }
+        if ($search !== '') {
+            $needle = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search) . '%';
+            $conditions[] = "(s.code LIKE ? ESCAPE '!' OR c.code LIKE ? ESCAPE '!')";
+            array_push($params, $needle, $needle);
+        }
+        $where = $conditions ? ' WHERE ' . implode(' AND ', $conditions) : '';
+        $from = ' FROM consultation_samples s JOIN consultations c ON c.id = s.consultation_id';
+        $db = App::db();
+        $total = (int) $db->value('SELECT COUNT(*)' . $from . $where, $params);
+        $perPage = 25; $pages = max(1, (int) ceil($total / $perPage));
+        $page = min(max(1, $page), $pages);
+        $rows = $db->select('SELECT s.id, s.code, s.sample_type, s.collected_on, c.id case_id, c.code case_code' . $from . $where . ' ORDER BY s.id DESC LIMIT ' . $perPage . ' OFFSET ' . (($page - 1) * $perPage), $params);
+        return ['rows' => $rows, 'total' => $total, 'page' => $page, 'pages' => $pages, 'search' => $search, 'type' => $type];
+    }
+
     public function create(int $caseId, string $type, string $description, string $jalaliCollectedOn): int
     {
         if (!$this->canView() || !Auth::can('samples.create')) throw new DomainException('شما مجوز ثبت نمونه را ندارید.');

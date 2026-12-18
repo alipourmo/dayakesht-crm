@@ -71,6 +71,7 @@ try {
     $db->execute('DELETE rp FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ? AND p.code = ?', [$role, 'samples.view']);
     if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'sample')) !== 0) throw new RuntimeException('Sample timeline event leaked');
     try { $samples->listForCase($id); throw new RuntimeException('Revoked sample access was retained'); } catch (DomainException $e) { /* expected */ }
+    try { $samples->search(); throw new RuntimeException('Sample index without permission accepted'); } catch (DomainException $e) { /* expected */ }
     $grant('samples.view');
     $labService = new \Dayakesht\Services\LaboratoryRequestService();
     try { $labService->listForCase($id); throw new RuntimeException('Lab requests visible without permission'); } catch (DomainException $e) { /* expected */ }
@@ -81,6 +82,14 @@ try {
     $db->insert('party_roles', ['party_id' => $lab, 'role_code' => 'laboratory', 'created_at' => now()]);
     $foreignCase = $db->insert('consultations', ['code' => 'FOREIGN-' . $tag, 'party_id' => $other, 'title' => 'Foreign case', 'request_type' => 'other', 'source' => 'phone', 'description' => 'test', 'priority' => 'normal', 'status' => 'new', 'created_at' => now()]);
     $foreignSample = $db->insert('consultation_samples', ['code' => 'FOREIGN-SAMPLE-' . $tag, 'consultation_id' => $foreignCase, 'sample_type' => 'soil', 'created_at' => now()]);
+    for ($i = 0; $i < 26; $i++) {
+        $db->insert('consultation_samples', ['code' => 'SMPI-' . $tag . '-' . $i, 'consultation_id' => $foreignCase, 'sample_type' => $i % 2 ? 'water' : 'soil', 'description' => 'Private sample description', 'created_at' => now()]);
+    }
+    $sampleIndex1 = $samples->search('SMPI-' . $tag);
+    $sampleIndex2 = $samples->search('SMPI-' . $tag, '', 2);
+    if ($sampleIndex1['total'] !== 26 || $sampleIndex1['pages'] !== 2 || count($sampleIndex1['rows']) !== 25 || count($sampleIndex2['rows']) !== 1 || $samples->search('SMPI-' . $tag, 'soil')['total'] !== 13 || $samples->search('SMPI-' . $tag, '', 999)['page'] !== 2) throw new RuntimeException('Sample index pagination or type filter failed');
+    if ($samples->search('SMPI-' . $tag . '%')['total'] !== 0 || str_contains(json_encode($sampleIndex1, JSON_UNESCAPED_UNICODE), 'Private sample description')) throw new RuntimeException('Sample index wildcard or data leak');
+    try { $samples->search('', 'invalid'); throw new RuntimeException('Invalid sample index type accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     foreach ([[$foreignSample, $lab, 'Test', '1403/01/01'], [$sampleId, $party, 'Test', '1403/01/01'], [$sampleId, $lab, '', '1403/01/01'], [$sampleId, $lab, 'Test', '1402/12/30'], [$sampleId, $lab, 'Test', '1499/01/01']] as [$sid, $laboratory, $tests, $date]) {
         try { $labService->create($id, $sid, $laboratory, $tests, $date); throw new RuntimeException('Invalid laboratory request accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     }

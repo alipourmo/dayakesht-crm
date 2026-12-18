@@ -26,6 +26,21 @@ final class ConsultationController extends Controller
         $this->view('consultations/index', ['title' => 'پرونده‌های مشاوره', 'result' => $result, 'cases' => $result['rows']]);
     }
 
+    public function samplesIndex(): void
+    {
+        if (!\Dayakesht\Core\Auth::can('samples.view')) {
+            http_response_code(403);
+            $this->view('errors/403', ['title' => 'عدم دسترسی']);
+            return;
+        }
+        $search = is_string($_GET['q'] ?? null) ? $_GET['q'] : '';
+        $type = is_string($_GET['type'] ?? null) ? $_GET['type'] : '';
+        if ($type !== '' && !isset(ConsultationSampleService::TYPES[$type])) $type = '';
+        $page = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 1000000]]) ?: 1;
+        $result = (new ConsultationSampleService())->search($search, $type, $page);
+        $this->view('consultations/samples', ['title' => 'نمونه‌ها', 'result' => $result]);
+    }
+
     public function laboratoryRequests(): void
     {
         if (!\Dayakesht\Core\Auth::can('samples.view') || !\Dayakesht\Core\Auth::can('lab_requests.view')) {
