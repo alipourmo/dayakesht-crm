@@ -19,7 +19,8 @@
     ]
   },
   "scripts": {
-    "test": "php tests/run.php",
+    "test": ["php tests/run.php", "php tests/auth_permissions.php"],
+    "test:integration:rbac": "php tests/integration/rbac_mysql.php",
     "migrate": "php database/migrate.php"
   },
   "config": {

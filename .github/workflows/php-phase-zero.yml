@@ -1,0 +1,72 @@
+name: PHP phase-zero MySQL checks
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'app/**'
+      - 'bootstrap/**'
+      - 'config/**'
+      - 'database/**'
+      - 'tests/**'
+      - 'composer.json'
+      - '.github/workflows/php-phase-zero.yml'
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'bootstrap/**'
+      - 'config/**'
+      - 'database/**'
+      - 'tests/**'
+      - 'composer.json'
+      - '.github/workflows/php-phase-zero.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  rbac-mysql:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_disposable_only
+          MYSQL_DATABASE: dayakesht_test_ci
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci_disposable_only"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: dayakesht_test_ci
+      DB_USERNAME: root
+      DB_PASSWORD: ci_disposable_only
+      TEST_DB_HOST: 127.0.0.1
+      TEST_DB_PORT: 3306
+      TEST_DB_NAME: dayakesht_test_ci
+      TEST_DB_USER: root
+      TEST_DB_PASSWORD: ci_disposable_only
+      ALLOW_DISPOSABLE_DB_TESTS: 'yes'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql, mbstring
+          coverage: none
+      - name: Run unit tests
+        run: composer test
+      - name: Migrate empty disposable database and verify idempotency
+        run: |
+          php database/migrate.php
+          php database/migrate.php
+      - name: Create isolated-test marker
+        run: >-
+          php -r '$pdo = new PDO("mysql:host=127.0.0.1;port=3306;dbname=dayakesht_test_ci;charset=utf8mb4", getenv("DB_USERNAME"), getenv("DB_PASSWORD"), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]); $pdo->exec("CREATE TABLE dayakesht_test_safety (marker VARCHAR(32) PRIMARY KEY) ENGINE=InnoDB"); $pdo->exec("INSERT INTO dayakesht_test_safety (marker) VALUES (\x27disposable-only\x27)");'
+      - name: Test RBAC against MySQL
+        run: composer test:integration:rbac

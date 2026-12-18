@@ -52,17 +52,17 @@ final class Auth
         if (!self::check()) {
             return false;
         }
-        if (!isset($_SESSION['permissions'])) {
-            $rows = App::db()->select(
-                'SELECT DISTINCT p.code FROM permissions p
-                 JOIN role_permissions rp ON rp.permission_id = p.id
-                 JOIN user_roles ur ON ur.role_id = rp.role_id
-                 WHERE ur.user_id = ?',
-                [self::id()]
-            );
-            $_SESSION['permissions'] = array_column($rows, 'code');
-        }
-        return in_array('*', $_SESSION['permissions'], true) || in_array($permission, $_SESSION['permissions'], true);
+        // Never trust permissions stored in a session: an administrator may have
+        // changed this user's roles or a role's grants since the previous request.
+        $rows = App::db()->select(
+            'SELECT DISTINCT p.code FROM permissions p
+             JOIN role_permissions rp ON rp.permission_id = p.id
+             JOIN user_roles ur ON ur.role_id = rp.role_id
+             WHERE ur.user_id = ?',
+            [self::id()]
+        );
+        $permissions = array_column($rows, 'code');
+        return in_array('*', $permissions, true) || in_array($permission, $permissions, true);
     }
 
     public static function logout(): void
