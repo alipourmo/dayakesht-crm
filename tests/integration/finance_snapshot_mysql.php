@@ -6,7 +6,7 @@ $_SESSION = [];
 $payments = new \Dayakesht\Services\PaymentService();
 $invoices = new \Dayakesht\Services\InvoiceService();
 
-if (in_array(($argv[1] ?? ''), ['worker', 'eligibility'], true)) {
+if (in_array(($argv[1] ?? ''), ['worker', 'eligibility', 'race'], true)) {
     if (count($argv) !== 4 || !ctype_digit($argv[2]) || !ctype_digit($argv[3])) exit(2);
     if ($db->value('SELECT @@transaction_isolation') !== 'REPEATABLE-READ') throw new RuntimeException('Expected MySQL REPEATABLE READ');
     $db->pdo()->beginTransaction();
@@ -23,8 +23,12 @@ if (in_array(($argv[1] ?? ''), ['worker', 'eligibility'], true)) {
         $db->pdo()->commit();
         echo "POSTED\n";
     } catch (InvalidArgumentException $e) {
-        $db->pdo()->rollBack();
+        if ($db->pdo()->inTransaction()) $db->pdo()->rollBack();
         echo "REJECTED\n";
+    } catch (PDOException $e) {
+        if ($db->pdo()->inTransaction()) $db->pdo()->rollBack();
+        if ($argv[1] !== 'race' || $e->getCode() !== '40001') throw $e;
+        echo "DEADLOCK\n";
     }
     exit;
 }
@@ -106,4 +110,46 @@ try {
     echo "PASS: stale snapshot keeps cleared cheque eligibility\n";
 } finally {
     if (is_resource($proc)) { proc_terminate($proc); proc_close($proc); }
+}
+
+// Release two independent processes together against the same invoice. One
+// may lose with a validation error or InnoDB deadlock, but never partially post.
+$invoice4 = $invoices->createDraft(['party_id' => $party, 'channel' => 'direct', 'partner_id' => null, 'issue_date' => '2026-01-01', 'due_date' => null], [['title' => 'Concurrent writers', 'quantity' => '1', 'unit_price' => 100000]]);
+$invoices->issue($invoice4);
+$data['amount'] = 60000;
+$raceIds = [$payments->createReceipt($data, [$invoice4 => 60000]), $payments->createReceipt($data, [$invoice4 => 60000])];
+$workers = [];
+try {
+    foreach ($raceIds as $id) {
+        $proc = proc_open([PHP_BINARY, __FILE__, 'race', (string) $id, (string) $invoice4], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (!is_resource($proc)) throw new RuntimeException('Could not start race worker');
+        stream_set_timeout($pipes[1], 60);
+        $workers[] = ['proc' => $proc, 'pipes' => $pipes];
+    }
+    foreach ($workers as $worker) {
+        if (trim((string) fgets($worker['pipes'][1])) !== 'READY') throw new RuntimeException('Race worker not ready');
+    }
+    foreach ($workers as $worker) { fwrite($worker['pipes'][0], "GO\n"); fclose($worker['pipes'][0]); }
+    $results = [];
+    foreach ($workers as &$worker) {
+        $out = trim((string) stream_get_contents($worker['pipes'][1]));
+        $err = stream_get_contents($worker['pipes'][2]);
+        fclose($worker['pipes'][1]); fclose($worker['pipes'][2]);
+        $exit = proc_close($worker['proc']); $worker['proc'] = null;
+        if ($exit !== 0 || !in_array($out, ['POSTED', 'REJECTED', 'DEADLOCK'], true)) throw new RuntimeException("Unexpected race result: $out $err");
+        $results[] = $out;
+    }
+    unset($worker);
+    if (count(array_filter($results, fn($result) => $result === 'POSTED')) !== 1) throw new RuntimeException('Concurrent race did not commit exactly one receipt');
+    $amounts = $invoices->amounts($invoice4);
+    if ($amounts['allocated'] !== 60000 || $amounts['due'] !== 40000) throw new RuntimeException('Concurrent race left incorrect balance');
+    $states = $db->select('SELECT id, status, journal_entry_id FROM payments WHERE id IN (?, ?) ORDER BY id', $raceIds);
+    $posted = array_values(array_filter($states, fn($row) => $row['status'] === 'posted'));
+    $draft = array_values(array_filter($states, fn($row) => $row['status'] === 'draft'));
+    if (count($posted) !== 1 || count($draft) !== 1 || $draft[0]['journal_entry_id'] !== null) throw new RuntimeException('Concurrent race left incorrect payment state');
+    $journals = (int) $db->value('SELECT COUNT(*) FROM journal_entries WHERE event_key IN (?, ?)', ['payment:' . $raceIds[0] . ':post', 'payment:' . $raceIds[1] . ':post']);
+    if ($journals !== 1) throw new RuntimeException('Concurrent race left duplicate journal');
+    echo "PASS: concurrent receipts leave exactly one committed journal and correct balance\n";
+} finally {
+    foreach ($workers as $worker) if (is_resource($worker['proc'])) { proc_terminate($worker['proc']); proc_close($worker['proc']); }
 }
