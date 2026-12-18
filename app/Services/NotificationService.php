@@ -13,33 +13,36 @@ final class NotificationService
         // The string '0' is a valid setting, not a missing value.
         $days = array_filter(array_map('intval', explode(',', (string) (($configuredDays === false || $configuredDays === null || $configuredDays === '') ? '7,3,1,0' : $configuredDays))), fn($day) => $day >= 0);
         $overdue = (bool) (int) (($configuredOverdue === false || $configuredOverdue === null || $configuredOverdue === '') ? 1 : $configuredOverdue);
-        $checks = $db->select("SELECT c.*, p.display_name party_name FROM checks c JOIN parties p ON p.id=c.party_id WHERE c.status IN ('registered','pending')");
+        $date = today();
+        $checks = $db->select("SELECT id FROM checks WHERE status IN ('registered','pending') ORDER BY id");
         $created = 0;
-        foreach ($checks as $check) {
-            $daysLeft = (int) floor((strtotime($check['due_date'] . ' 00:00:00') - strtotime(today() . ' 00:00:00')) / 86400);
-            $shouldNotify = in_array($daysLeft, $days, true) || ($overdue && $daysLeft < 0);
-            if (!$shouldNotify) {
-                continue;
-            }
-            $eventKey = 'check-reminder:' . $check['id'] . ':' . $check['due_date'] . ':' . ($daysLeft < 0 ? 'overdue' : $daysLeft);
-            if ($db->value('SELECT id FROM notifications WHERE event_key = ?', [$eventKey])) {
-                continue;
-            }
-            $title = $daysLeft < 0 ? 'چک سررسیدگذشته تعیین تکلیف نشده' : ($daysLeft === 0 ? 'سررسید چک امروز است' : 'یادآوری سررسید چک');
-            $body = sprintf('چک %s به مبلغ %s — %s — سررسید %s', $check['number'], money((int) $check['amount']), $check['party_name'], jalali_date($check['due_date']));
-            $notificationId = $db->insert('notifications', [
-                'type' => 'check_due', 'title' => $title, 'body' => $body, 'entity_type' => 'check',
-                'entity_id' => $check['id'], 'due_at' => $check['due_date'] . ' 09:00:00',
-                'event_key' => $eventKey, 'created_at' => now(),
-            ]);
-            // A panel notification contains check details: viewing notifications
-            // alone must not grant access to financial information.
-            $users = $db->select("SELECT u.id FROM users u WHERE u.is_active=1 AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id=ur.role_id JOIN permissions p ON p.id=rp.permission_id WHERE ur.user_id=u.id AND p.code IN ('*','checks.view')) AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id=ur.role_id JOIN permissions p ON p.id=rp.permission_id WHERE ur.user_id=u.id AND p.code IN ('*','notifications.view'))");
-            foreach ($users as $user) {
-                $db->execute('INSERT IGNORE INTO notification_recipients (notification_id, user_id) VALUES (?,?)', [$notificationId, $user['id']]);
-            }
-            $db->insert('notification_logs', ['notification_id' => $notificationId, 'channel' => 'panel', 'status' => 'created', 'created_at' => now()]);
-            $created++;
+        foreach ($checks as $candidate) {
+            $created += $db->transaction(function () use ($db, $candidate, $date, $days, $overdue): int {
+                // Serialize competing reminder workers and recheck the current status.
+                $check = $db->one('SELECT * FROM checks WHERE id=? FOR UPDATE', [$candidate['id']]);
+                if (!$check || !in_array($check['status'], ['registered', 'pending'], true)) return 0;
+                $daysLeft = (int) (new \DateTimeImmutable($date))->diff(new \DateTimeImmutable($check['due_date']))->format('%r%a');
+                if (!in_array($daysLeft, $days, true) && !($overdue && $daysLeft < 0)) return 0;
+                $eventKey = 'check-reminder:' . $check['id'] . ':' . $check['due_date'] . ':' . ($daysLeft < 0 ? 'overdue' : $daysLeft);
+                // A locking read sees commits even inside an older repeatable-read snapshot.
+                if ($db->value('SELECT id FROM notifications WHERE event_key = ? FOR UPDATE', [$eventKey])) return 0;
+                $partyName = $db->value('SELECT display_name FROM parties WHERE id=?', [$check['party_id']]);
+                if ($partyName === false) throw new \RuntimeException('شخص مرتبط با چک یافت نشد.');
+                $title = $daysLeft < 0 ? 'چک سررسیدگذشته تعیین تکلیف نشده' : ($daysLeft === 0 ? 'سررسید چک امروز است' : 'یادآوری سررسید چک');
+                $body = sprintf('چک %s به مبلغ %s — %s — سررسید %s', $check['number'], money((int) $check['amount']), $partyName, jalali_date($check['due_date']));
+                $notificationId = $db->insert('notifications', [
+                    'type' => 'check_due', 'title' => $title, 'body' => $body, 'entity_type' => 'check',
+                    'entity_id' => $check['id'], 'due_at' => $check['due_date'] . ' 09:00:00',
+                    'event_key' => $eventKey, 'created_at' => now(),
+                ]);
+                // Viewing notifications alone must not grant access to financial details.
+                $users = $db->select("SELECT u.id FROM users u WHERE u.is_active=1 AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id=ur.role_id JOIN permissions p ON p.id=rp.permission_id WHERE ur.user_id=u.id AND p.code IN ('*','checks.view')) AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id=ur.role_id JOIN permissions p ON p.id=rp.permission_id WHERE ur.user_id=u.id AND p.code IN ('*','notifications.view'))");
+                foreach ($users as $user) {
+                    $db->insert('notification_recipients', ['notification_id' => $notificationId, 'user_id' => $user['id']]);
+                }
+                $db->insert('notification_logs', ['notification_id' => $notificationId, 'channel' => 'panel', 'status' => 'created', 'created_at' => now()]);
+                return 1;
+            });
         }
         return $created;
     }

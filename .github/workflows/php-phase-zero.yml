@@ -120,6 +120,9 @@ jobs:
           exit "$result"
       - name: Test check reminder settings and recipients
         run: php tests/integration/check_reminders_mysql.php
+      - name: Test stale reminder snapshots
+        timeout-minutes: 3
+        run: php tests/integration/check_reminders_race.php
       - name: Test consultation creation on MySQL
         run: |
           set +e
