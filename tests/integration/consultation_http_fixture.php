@@ -6,6 +6,8 @@ if (getenv('GITHUB_ACTIONS') !== 'true') { fwrite(STDERR, "HTTP fixture is restr
 $tag = bin2hex(random_bytes(8));
 $password = bin2hex(random_bytes(16));
 $users = [];
+$userIds = [];
+$roleIds = [];
 $db->execute('INSERT IGNORE INTO permissions (code, name, module) VALUES (?, ?, ?)', ['notifications.view', 'Notifications', 'notifications']);
 foreach (['allowed' => ['consultations.view', 'consultations.upload'], 'denied' => ['consultations.upload', 'notifications.view'], 'internal' => ['consultations.view', 'consultations.view_internal_notes'], 'sample' => ['consultations.view', 'samples.view', 'samples.create', 'lab_requests.view', 'lab_requests.create', 'lab_results.view', 'lab_results.create'], 'lab_only' => ['consultations.view', 'samples.view', 'lab_requests.view']] as $name => $permissions) {
     $user = $db->insert('users', ['name' => 'HTTP test', 'username' => 'http_' . $name . '_' . $tag, 'password_hash' => password_hash($password, PASSWORD_DEFAULT), 'created_at' => now()]);
@@ -17,6 +19,8 @@ foreach (['allowed' => ['consultations.view', 'consultations.upload'], 'denied' 
         $db->insert('role_permissions', ['role_id' => $role, 'permission_id' => $permissionId]);
     }
     $users[$name] = 'http_' . $name . '_' . $tag;
+    $userIds[$name] = $user;
+    $roleIds[$name] = $role;
 }
 $party = $db->insert('parties', ['name' => 'HTTP test party', 'created_at' => now()]);
 $cases = [];
@@ -30,4 +34,4 @@ foreach (['new', 'closed'] as $status) {
 $db->insert('consultation_notes', ['consultation_id' => $cases['new'], 'note_type' => 'note', 'body' => 'INTERNAL-HTTP-MARKER-' . $tag, 'is_internal' => 1, 'created_at' => now()]);
 $laboratory = $db->insert('parties', ['name' => 'HTTP test laboratory', 'created_at' => now()]);
 $db->insert('party_roles', ['party_id' => $laboratory, 'role_code' => 'laboratory', 'created_at' => now()]);
-echo json_encode(['users' => $users, 'password' => $password, 'cases' => $cases, 'laboratory' => $laboratory, 'internal_marker' => 'INTERNAL-HTTP-MARKER-' . $tag], JSON_THROW_ON_ERROR);
+echo json_encode(['users' => $users, 'user_ids' => $userIds, 'role_ids' => $roleIds, 'password' => $password, 'cases' => $cases, 'laboratory' => $laboratory, 'internal_marker' => 'INTERNAL-HTTP-MARKER-' . $tag], JSON_THROW_ON_ERROR);

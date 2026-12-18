@@ -157,8 +157,37 @@ try:
         assert request(allowed, case_path + '/attachments', data, headers)[0] == 302
         data, headers = multipart(csrf, png, 'closed.png')
         assert request(allowed, f'/consultations/{closed}/attachments', data, headers)[0] == 302
+        # Keep two sessions open while the underlying role changes, as on a real host.
+        second_session = client()
+        second_csrf, second_page = login(second_session, fixture['users']['sample'], case_path)
+        assert b'RESULT-HTTP-PRIVATE-MARKER' in second_page
+        role_id = str(fixture['role_ids']['sample'])
+        user_id = str(fixture['user_ids']['sample'])
+        def mutate(operation, identifier, permission):
+            subprocess.run(['php', 'tests/integration/http_permission_fixture.php', operation, identifier, permission], check=True)
+        mutate('revoke', role_id, 'lab_results.view')
+        for active_client in (sample_client, second_session):
+            status, page, _ = request(active_client, case_path)
+            assert status == 200 and b'RESULT-HTTP-PRIVATE-MARKER' not in page and 'ثبت نتیجه یا اصلاحیه آزمایش'.encode() not in page
+        denied_result = urllib.parse.urlencode({'_token': second_csrf, 'laboratory_request_id': request_match.group(1).decode(), 'entry_type': 'result', 'reported_on': '1403/01/01', 'result_text': 'SHOULD-NOT-BE-STORED'}).encode()
+        # Route permission is still held; service independently denies missing view permission.
+        assert request(second_session, case_path + '/lab-results', denied_result)[0] == 302
+        mutate('revoke', role_id, 'samples.view')
+        for active_client in (sample_client, second_session):
+            status, page, _ = request(active_client, case_path)
+            assert status == 200 and b'SAMPLE-HTTP-MARKER' not in page and b'LAB-HTTP-MARKER' not in page
+        assert b'LAB-HTTP-MARKER' in request(lab_only, case_path)[1], 'Unrelated role was changed'
+        mutate('grant', role_id, 'samples.view')
+        mutate('grant', role_id, 'lab_results.view')
+        for active_client in (sample_client, second_session):
+            status, page, _ = request(active_client, case_path)
+            assert status == 200 and b'RESULT-HTTP-PRIVATE-MARKER' in page
+        mutate('disable', user_id, 'samples.view')
+        for active_client in (sample_client, second_session):
+            status, _, headers = request(active_client, case_path)
+            assert status == 302 and 'login' in headers.get('Location', ''), 'Disabled user retained access'
         subprocess.run(['php', 'tests/integration/consultation_http_verify.php', str(case), str(closed), str(attachment)], check=True)
-        print('PASS: HTTP login, CSRF, private upload/download, authorization, file validation and closed case')
+        print('PASS: HTTP login, CSRF, private uploads, RBAC revocation across two sessions, regrant and deactivation')
 finally:
     if server is not None:
         server.terminate()
