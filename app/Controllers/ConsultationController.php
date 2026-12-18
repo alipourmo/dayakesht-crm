@@ -31,6 +31,19 @@ final class ConsultationController extends Controller
         $this->success('پرونده مشاوره ثبت شد.', 'consultations/' . $id);
     }
 
+    public function assign(int $id): void
+    {
+        $raw = (string) ($_POST['assigned_user_id'] ?? '');
+        $assignee = $raw === '' ? null : filter_var($raw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($assignee === false) $this->fail('کارشناس انتخاب‌شده معتبر نیست.', 'consultations/' . $id);
+        try {
+            (new ConsultationService())->assign($id, $assignee);
+        } catch (InvalidArgumentException|\DomainException $e) {
+            $this->fail($e->getMessage(), 'consultations/' . $id);
+        }
+        $this->success('کارشناس پرونده به‌روزرسانی شد.', 'consultations/' . $id);
+    }
+
     public function changeStatus(int $id): void
     {
         try {
@@ -43,9 +56,14 @@ final class ConsultationController extends Controller
 
     public function show(int $id): void
     {
-        $case = $this->db()->one('SELECT c.*, p.display_name party_name, f.name farm_name FROM consultations c JOIN parties p ON p.id = c.party_id LEFT JOIN farms f ON f.id = c.farm_id WHERE c.id = ?', [$id]);
+        $case = $this->db()->one('SELECT c.*, p.display_name party_name, f.name farm_name, u.name assignee_name FROM consultations c JOIN parties p ON p.id = c.party_id LEFT JOIN farms f ON f.id = c.farm_id LEFT JOIN users u ON u.id = c.assigned_user_id WHERE c.id = ?', [$id]);
         if (!$case) { http_response_code(404); $this->view('errors/404', ['title' => 'صفحه یافت نشد']); return; }
         $history = $this->db()->select('SELECT h.*, u.name user_name FROM consultation_status_history h LEFT JOIN users u ON u.id = h.changed_by WHERE h.consultation_id = ? ORDER BY h.created_at DESC, h.id DESC', [$id]);
-        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history]);
+        $assignees = [];
+        if (\Dayakesht\Core\Auth::can('consultations.assign')) {
+            $assignees = $this->db()->select("SELECT u.id, u.name FROM users u WHERE u.is_active = 1 AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id WHERE ur.user_id = u.id AND p.code IN ('*', 'consultations.view')) ORDER BY u.name");
+        }
+        $assignments = $this->db()->select('SELECT h.*, a.name from_name, b.name to_name, u.name actor_name FROM consultation_assignment_history h LEFT JOIN users a ON a.id = h.from_user_id LEFT JOIN users b ON b.id = h.to_user_id LEFT JOIN users u ON u.id = h.changed_by WHERE h.consultation_id = ? ORDER BY h.id DESC', [$id]);
+        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments]);
     }
 }

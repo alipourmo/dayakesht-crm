@@ -41,6 +41,13 @@ try {
         $db->insert('role_permissions', ['role_id' => $role, 'permission_id' => $permission]);
     };
     $grant('consultations.manage_status');
+    $grant('consultations.assign');
+    try { $service->assign($id, $user); throw new RuntimeException('Expert without view permission was accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    $grant('consultations.view');
+    $service->assign($id, $user);
+    $service->assign($id, $user);
+    if ((int) $db->value('SELECT COUNT(*) FROM consultation_assignment_history WHERE consultation_id = ?', [$id]) !== 1) throw new RuntimeException('Assignment history duplicate');
+    if ((int) $db->value('SELECT COUNT(*) FROM notification_recipients r JOIN notifications n ON n.id = r.notification_id WHERE n.entity_type = ? AND n.entity_id = ? AND r.user_id = ?', ['consultation', $id, $user]) !== 1) throw new RuntimeException('Assignment notification missing or duplicated');
     $service->changeStatus($id, 'reviewing', 'Review started');
     try { $service->changeStatus($id, 'closed'); throw new RuntimeException('Missing close permission was accepted'); } catch (DomainException $e) { /* expected */ }
     $grant('consultations.close');
@@ -49,6 +56,7 @@ try {
     $grant('consultations.reopen');
     $service->changeStatus($id, 'follow_up');
     $service->changeStatus($id, 'closed');
+    try { $service->assign($id, null); throw new RuntimeException('Final case assignment was modified'); } catch (InvalidArgumentException $e) { /* expected */ }
     if ((int) $db->value('SELECT COUNT(*) FROM consultation_status_history WHERE consultation_id = ?', [$id]) !== 5) throw new RuntimeException('Incorrect status history');
     if ($db->value('SELECT status FROM consultations WHERE id = ?', [$id]) !== 'closed') throw new RuntimeException('Status not updated');
     if ((int) $db->value('SELECT COUNT(*) FROM journal_entries') !== $journalBefore) throw new RuntimeException('Status change created financial journal');

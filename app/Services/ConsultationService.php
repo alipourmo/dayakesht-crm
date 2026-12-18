@@ -54,6 +54,35 @@ final class ConsultationService
         });
     }
 
+    public function assign(int $id, ?int $assignee): void
+    {
+        if (!Auth::can('consultations.assign')) throw new \DomainException('شما مجوز تخصیص پرونده را ندارید.');
+        if ($id < 1 || ($assignee !== null && $assignee < 1)) throw new InvalidArgumentException('کارشناس انتخاب‌شده معتبر نیست.');
+        $db = App::db();
+        $db->transaction(function () use ($db, $id, $assignee): void {
+            $case = $db->one('SELECT code, status, assigned_user_id FROM consultations WHERE id = ? FOR UPDATE', [$id]);
+            if (!$case) throw new InvalidArgumentException('پرونده یافت نشد.');
+            if (in_array($case['status'], self::FINAL_STATUSES, true)) throw new InvalidArgumentException('برای تغییر کارشناس ابتدا پرونده را بازگشایی کنید.');
+            $previous = $case['assigned_user_id'] === null ? null : (int) $case['assigned_user_id'];
+            if ($assignee === $previous) return;
+            if ($assignee !== null && !$db->value("SELECT u.id FROM users u WHERE u.id = ? AND u.is_active = 1 AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id WHERE ur.user_id = u.id AND p.code IN ('*', 'consultations.view'))", [$assignee])) {
+                throw new InvalidArgumentException('کارشناس باید فعال و دارای مجوز مشاهده مشاوره باشد.');
+            }
+            $db->update('consultations', ['assigned_user_id' => $assignee, 'updated_at' => now()], 'id = ?', [$id]);
+            $event = $db->insert('consultation_assignment_history', ['consultation_id' => $id, 'from_user_id' => $previous, 'to_user_id' => $assignee, 'changed_by' => Auth::id(), 'created_at' => now()]);
+            if ($assignee !== null) {
+                $notification = $db->insert('notifications', [
+                    'type' => 'consultation_assigned', 'title' => 'پرونده مشاوره به شما تخصیص یافت',
+                    'body' => 'پرونده ' . $case['code'] . ' به شما ارجاع شد.', 'entity_type' => 'consultation',
+                    'entity_id' => $id, 'event_key' => 'consultation-assignment:' . $event, 'created_at' => now(),
+                ]);
+                $db->insert('notification_recipients', ['notification_id' => $notification, 'user_id' => $assignee]);
+                $db->insert('notification_logs', ['notification_id' => $notification, 'channel' => 'panel', 'status' => 'created', 'created_at' => now()]);
+            }
+            (new AuditService())->log('assign', 'consultation', $id, ['assigned_user_id' => $previous], ['assigned_user_id' => $assignee], 'تغییر کارشناس پرونده');
+        });
+    }
+
     public function changeStatus(int $id, string $to, string $note = ''): void
     {
         if (!Auth::can('consultations.manage_status')) {
