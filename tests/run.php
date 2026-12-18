@@ -170,6 +170,22 @@ test('Exact rial arithmetic agrees with independently generated integer referenc
     foreach ($vectors['percentages'] as $v) {
         assertSameValue((int) $v['half_up'], \Dayakesht\Services\ExactRialMath::percentOfRials((int) $v['rials'], $v['rate']), 'percent rate=' . $v['rate']);
     }
+    foreach ($vectors['commissions'] as $v) {
+        foreach ([false => 'fixed_result', true => 'hybrid_result'] as $hybrid => $result) {
+            assertSameValue((int) $v[$result], \Dayakesht\Services\ExactRialMath::commissionFixedOrHybrid((int) $v['basis'], $v['rate'], $v['quantities'], (int) $v['fixed'], (bool) $hybrid), $result);
+        }
+    }
+});
+
+test('Fixed and hybrid commissions round the combined amount once', function () {
+    $calc = fn($basis, $rate, $quantities, $fixed, $hybrid) => \Dayakesht\Services\ExactRialMath::commissionFixedOrHybrid($basis, $rate, $quantities, $fixed, $hybrid);
+    assertSameValue(1, $calc(1, '50', ['0.5'], 1, true));
+    assertSameValue(1, $calc(0, '0', ['0.5', '0.5'], 1, false));
+    assertSameValue('200000000000000.0000', \Dayakesht\Services\ExactRialMath::sumQuantities(['99999999999999.9999', '99999999999999.9999', '0.0002']));
+    $thrown = false; try { $calc(PHP_INT_MAX, '100', ['0.5'], 1, true); } catch (OverflowException) { $thrown = true; }
+    assertTrueValue($thrown, 'hybrid overflow accepted');
+    $thrown = false; try { $calc(1, '1', ['1'], -1, false); } catch (InvalidArgumentException) { $thrown = true; }
+    assertTrueValue($thrown, 'negative fixed commission accepted');
 });
 
 test('Commission percentages preserve decimal rates and reject invalid values', function () {

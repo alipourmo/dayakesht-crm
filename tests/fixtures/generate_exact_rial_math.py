@@ -55,7 +55,15 @@ def vectors() -> dict:
         rate = number(f'percent-rate:{i}', 999_999_999)
         product = rials * rate
         percentages.append({'rials': str(rials), 'rate': f'{rate // 10000}.{rate % 10000:04}', 'half_up': str((product + 500000) // 1000000)})
-    return {'quantities': quantities, 'ratios': ratios, 'conversions': conversions, 'sums': sums, 'percentages': percentages}
+    commissions = []
+    for i in range(120):
+        basis = number(f'commission-basis:{i}', 10**15)
+        rate = number(f'commission-rate:{i}', 1000000)
+        fixed = number(f'commission-fixed:{i}', 10**13)
+        units = [number(f'commission-quantity:{i}:{j}', 10**6) for j in range(1 + number(f'commission-count:{i}', 5))]
+        fixed_numerator = sum(units) * fixed * 100
+        commissions.append({'basis': str(basis), 'rate': f'{rate // 10000}.{rate % 10000:04}', 'fixed': str(fixed), 'quantities': [f'{q // 10000}.{q % 10000:04}' for q in units], 'fixed_result': str((fixed_numerator + 500000) // 1000000), 'hybrid_result': str((fixed_numerator + basis * rate + 500000) // 1000000)})
+    return {'quantities': quantities, 'ratios': ratios, 'conversions': conversions, 'sums': sums, 'percentages': percentages, 'commissions': commissions}
 
 
 def main() -> None:

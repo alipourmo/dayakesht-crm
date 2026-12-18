@@ -57,6 +57,35 @@ final class ExactRialMath
         return self::proportion($rials, $scaled, 1000000, 'half_up');
     }
 
+    /** Sum quantities exactly in DECIMAL(18,4) units; output is an unbounded decimal string. */
+    public static function sumQuantities(array $quantities): string
+    {
+        $total = '0';
+        foreach ($quantities as $quantity) {
+            if (!is_string($quantity) || !preg_match('/\A([0-9]{1,14})(?:\.([0-9]{1,4}))?\z/D', $quantity, $parts)) {
+                throw new InvalidArgumentException('مقدار معتبر نیست.');
+            }
+            $total = self::add($total, self::normalize($parts[1] . str_pad($parts[2] ?? '', 4, '0')));
+        }
+        $total = str_pad($total, 5, '0', STR_PAD_LEFT);
+        return self::normalize(substr($total, 0, -4)) . '.' . substr($total, -4);
+    }
+
+    /** Exact fixed-unit or hybrid amount; both terms are rounded together once. */
+    public static function commissionFixedOrHybrid(int $basis, string $rate, array $quantities, int $fixed, bool $hybrid): int
+    {
+        if ($basis < 0 || $fixed < 0) throw new InvalidArgumentException('مبلغ قاعده پورسانت نمی‌تواند منفی باشد.');
+        $quantity = self::sumQuantities($quantities);
+        $scaledQuantity = self::normalize(str_replace('.', '', $quantity));
+        // A common 1,000,000 denominator preserves both rate and quantity fractions.
+        $numerator = self::multiply(self::multiply($scaledQuantity, (string) $fixed), '100');
+        if ($hybrid) {
+            $scaledRate = self::normalize(str_replace('.', '', self::commissionRate($rate)));
+            $numerator = self::add($numerator, self::multiply((string) $basis, $scaledRate));
+        }
+        return self::roundedRatio($numerator, '1000000', 'half_up');
+    }
+
     /** Accepts only whole rials: at most one decimal digit in toman. */
     public static function tomanToRials(string $toman): int
     {

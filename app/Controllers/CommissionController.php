@@ -97,11 +97,13 @@ final class CommissionController extends Controller
         $name = trim((string) ($_POST['name'] ?? ''));
         $type = $_POST['calculation_type'] ?? 'percent_sales';
         if ($name === '') $this->fail('نام قاعده الزامی است.', 'commissions/rules');
+        $fixed = to_rial($_POST['fixed_amount'] ?? 0);
+        if ($fixed < 0) throw new \InvalidArgumentException('مبلغ ثابت پورسانت نمی‌تواند منفی باشد.');
         return [
             'name' => $name, 'partner_id' => $_POST['partner_id'] ?: null, 'product_id' => $_POST['product_id'] ?: null,
             'category_id' => $_POST['category_id'] ?: null, 'channel' => $_POST['channel'] ?: null,
             'calculation_type' => $type, 'rate' => \Dayakesht\Services\ExactRialMath::commissionRate(en_number((string) ($_POST['rate'] ?? '0'))),
-            'fixed_amount' => to_rial($_POST['fixed_amount'] ?? 0),
+            'fixed_amount' => $fixed,
             'min_amount' => $_POST['min_amount'] !== '' ? to_rial($_POST['min_amount']) : null,
             'max_amount' => $_POST['max_amount'] !== '' ? to_rial($_POST['max_amount']) : null,
             'threshold_amount' => to_rial($_POST['threshold_amount'] ?? 0), 'priority' => (int) en_number($_POST['priority'] ?? 100),

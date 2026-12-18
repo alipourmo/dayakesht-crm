@@ -45,7 +45,8 @@ final class CommissionService
             'quantity' => (string) $item['quantity'], 'rials' => (int) $item['cost_price'],
         ], $matching), 'half_up');
         $profit = $basis - $cost;
-        $quantity = array_sum(array_map(fn($item) => (float) $item['quantity'], $matching));
+        $quantities = array_map(fn($item) => (string) $item['quantity'], $matching);
+        $quantity = ExactRialMath::sumQuantities($quantities);
         if ($basis < (int) $rule['threshold_amount']) {
             return null;
         }
@@ -54,8 +55,8 @@ final class CommissionService
         $amount = match ($rule['calculation_type']) {
             'percent_sales' => ExactRialMath::percentOfRials($basis, $rate),
             'percent_profit' => ExactRialMath::percentOfRials(max(0, $profit), $rate),
-            'fixed_unit' => (int) round($quantity * $fixed),
-            'hybrid' => (int) round($basis * (float) $rate / 100 + $quantity * $fixed),
+            'fixed_unit' => ExactRialMath::commissionFixedOrHybrid($basis, $rate, $quantities, $fixed, false),
+            'hybrid' => ExactRialMath::commissionFixedOrHybrid($basis, $rate, $quantities, $fixed, true),
             default => 0,
         };
         if ($rule['min_amount'] !== null) {

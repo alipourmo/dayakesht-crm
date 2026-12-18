@@ -130,7 +130,19 @@ try {
     $invoices->issue($profitInvoice);
     $check((int) $db->value('SELECT accrued_amount FROM commission_calculations WHERE invoice_id = ?', [$profitInvoice]) === 9007199254740992, 'large profit percentage accrual exact');
     $invoices->cancel($profitInvoice, 'percent profit reversal');
-    $check($ledger->partyBalance($percentParty, '1201') === 0, 'percentage accrual fixtures reverse');
+    $db->update('commission_rules', ['calculation_type' => 'fixed_unit', 'fixed_amount' => 9007199254740993], 'id = ?', [$percentRule]);
+    $fixedInvoice = $invoices->createDraft($percentData, [['title' => 'fixed commission', 'quantity' => '1', 'unit_price' => 10, 'cost_price' => 0]]);
+    $invoices->issue($fixedInvoice);
+    $check((int) $db->value('SELECT accrued_amount FROM commission_calculations WHERE invoice_id = ?', [$fixedInvoice]) === 9007199254740993, 'large fixed-unit commission exact');
+    $invoices->cancel($fixedInvoice, 'fixed reversal');
+    $db->update('commission_rules', ['calculation_type' => 'hybrid', 'rate' => '50.0000', 'fixed_amount' => 1], 'id = ?', [$percentRule]);
+    $hybridInvoice = $invoices->createDraft($percentData, [['title' => 'hybrid half terms', 'quantity' => '0.5', 'unit_price' => 2, 'cost_price' => 0]]);
+    $invoices->issue($hybridInvoice);
+    $hybridCalc = $db->one('SELECT accrued_amount, formula_snapshot FROM commission_calculations WHERE invoice_id = ?', [$hybridInvoice]);
+    $hybridSnapshot = json_decode($hybridCalc['formula_snapshot'], true, 512, JSON_THROW_ON_ERROR);
+    $check((int) $hybridCalc['accrued_amount'] === 1 && $hybridSnapshot['quantity'] === '0.5000', 'hybrid terms are summed before rounding with exact quantity');
+    $invoices->cancel($hybridInvoice, 'hybrid reversal');
+    $check($ledger->partyBalance($percentParty, '1201') === 0, 'commission formula fixtures reverse');
 
     // Commission cost historically rounds the sum once, unlike invoice cost per line.
     $costParty = $db->insert('parties', ['name' => 'Commission cost customer', 'created_at' => now()]);
