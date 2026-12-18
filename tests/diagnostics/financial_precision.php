@@ -27,6 +27,7 @@ foreach ($checks as [$name, $wanted, $actual]) {
     if ($wanted !== $actual) {
         $failed = true;
         echo "FAIL $name expected=$wanted actual=$actual\n";
+        if (getenv('GITHUB_ACTIONS') === 'true') echo "::warning::Precision mismatch $name expected=$wanted actual=$actual\n";
     } else {
         echo "PASS $name actual=$actual\n";
     }
