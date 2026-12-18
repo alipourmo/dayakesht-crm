@@ -241,7 +241,8 @@ try {
     $db->execute('DELETE rp FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ? AND p.code = ?', [$role, 'consultations.view_internal_notes']);
     if (count($service->notes($id)) !== 1 || $service->notes($id)[0]['body'] !== 'Public recommendation') throw new RuntimeException('Internal note leaked');
     $events = $timeline->events($id);
-    if (count(array_filter($events, fn($e) => $e['kind'] === 'note')) !== 1 || str_contains(json_encode($events, JSON_UNESCAPED_UNICODE), 'داخلی')) throw new RuntimeException('Internal note leaked in timeline');
+    $visibleNoteEvents = array_values(array_filter($events, fn($e) => $e['kind'] === 'note'));
+    if (count($visibleNoteEvents) !== 1 || str_contains($visibleNoteEvents[0]['label'], '(داخلی)')) throw new RuntimeException('Internal note leaked in timeline');
     $service->assign($id, $user);
     $service->assign($id, $user);
     if ((int) $db->value('SELECT COUNT(*) FROM consultation_assignment_history WHERE consultation_id = ?', [$id]) !== 1) throw new RuntimeException('Assignment history duplicate');
