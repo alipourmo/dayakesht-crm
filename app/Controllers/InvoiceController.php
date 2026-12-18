@@ -188,13 +188,26 @@ final class InvoiceController extends Controller
         return [
             'party_id' => (int) ($_POST['party_id'] ?? 0), 'channel' => $_POST['channel'] ?? 'direct',
             'partner_id' => (int) ($_POST['partner_id'] ?? 0) ?: null,
-            'issue_date' => Jalali::parse($_POST['issue_date'] ?? '') ? substr(Jalali::parse($_POST['issue_date']), 0, 10) : today(),
-            'due_date' => Jalali::parse($_POST['due_date'] ?? '') ? substr(Jalali::parse($_POST['due_date']), 0, 10) : null,
+            'issue_date' => $this->invoiceDate($_POST['issue_date'] ?? '', 'تاریخ فاکتور', true),
+            'due_date' => $this->invoiceDate($_POST['due_date'] ?? '', 'سررسید', false),
             'discount_total' => $this->invoiceMoney($_POST['discount_total'] ?? '', 'تخفیف کل'),
             'shipping_cost' => $this->invoiceMoney($_POST['shipping_cost'] ?? '', 'هزینه حمل'),
             'other_cost' => $this->invoiceMoney($_POST['other_cost'] ?? '', 'سایر هزینه‌ها'),
             'notes' => trim((string) ($_POST['notes'] ?? '')) ?: null,
         ];
+    }
+
+    private function invoiceDate(mixed $value, string $label, bool $required): ?string
+    {
+        if (!is_string($value)) throw new InvalidArgumentException("$label شمسی معتبر نیست.");
+        if (trim($value) === '' && !$required) return null;
+        $parsed = Jalali::parse($value);
+        // MySQL DATE is limited to years 1000–9999. Reject malformed dates,
+        // rather than silently substituting today or dropping the due date.
+        if (!$parsed || !preg_match('/^\d{4}-\d{2}-\d{2} /', $parsed) || (int) substr($parsed, 0, 4) < 1000) {
+            throw new InvalidArgumentException("$label شمسی معتبر نیست.");
+        }
+        return substr($parsed, 0, 10);
     }
 
     private function invoiceFormFail(string $message, string $path): never

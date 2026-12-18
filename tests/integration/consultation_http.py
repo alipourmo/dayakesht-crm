@@ -262,6 +262,32 @@ try:
         assert status == 302 and match, 'Precise invoice was not created'
         precise_id = match.group(1)
         subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
+        for date_field, invalid_date in [('issue_date', ''), ('issue_date', '1402/12/30'), ('issue_date', '9999/01/01'), ('due_date', '1404/07/31'), ('due_date', 'not-a-date')]:
+            invalid_dates = precise_fields.copy()
+            invalid_dates[date_field] = invalid_date
+            assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(invalid_dates).encode())[0] == 302
+            status, date_page, _ = request(finance, f'/invoices/{precise_id}/edit')
+            assert status == 200 and 'شمسی معتبر نیست'.encode() in date_page
+            assert f'value="{invalid_date}"'.encode() in date_page
+            subprocess.run(['php', 'tests/integration/http_invoice_dates.php', precise_id, '2026-01-01', 'null'], check=True)
+            subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
+        array_date = precise_fields.copy()
+        del array_date['issue_date']
+        array_date['issue_date[]'] = '1404/10/11'
+        assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(array_date).encode())[0] == 302
+        assert 'شمسی معتبر نیست'.encode() in request(finance, f'/invoices/{precise_id}/edit')[1]
+        subprocess.run(['php', 'tests/integration/http_invoice_dates.php', precise_id, '2026-01-01', 'null'], check=True)
+        bad_create_date = precise_fields.copy()
+        bad_create_date['issue_date'] = '1402/12/30'
+        status, _, bad_date_headers = request(finance, '/invoices', urllib.parse.urlencode(bad_create_date).encode())
+        assert status == 302 and bad_date_headers.get('Location', '').endswith('/invoices/create')
+        assert 'شمسی معتبر نیست'.encode() in request(finance, '/invoices/create')[1]
+        valid_dates = precise_fields.copy()
+        valid_dates.update({'issue_date': '۱۴۰۴/۱۰/۱۱', 'due_date': '۱۴۰۵/۰۱/۰۱'})
+        assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(valid_dates).encode())[0] == 302
+        subprocess.run(['php', 'tests/integration/http_invoice_dates.php', precise_id, '2026-01-01', '2026-03-21'], check=True)
+        assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(precise_fields).encode())[0] == 302
+        subprocess.run(['php', 'tests/integration/http_invoice_dates.php', precise_id, '2026-01-01', 'null'], check=True)
         status, edit_page, _ = request(finance, f'/invoices/{precise_id}/edit')
         assert status == 200 and b'900719925474099.3' in edit_page, 'Edit form lost fractional rial'
         overflow_fields = precise_fields.copy()
