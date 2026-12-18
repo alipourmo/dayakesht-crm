@@ -111,6 +111,27 @@ try {
     $check($db->value('SELECT status FROM commission_calculations WHERE invoice_id = ?', [$partnerInvoice]) === 'reversed', 'invoice cancellation reverses commission');
     $check($ledger->partyBalance($party, '1201') === 0, 'partner invoice cancellation reverses receivable');
 
+    // Commission cost historically rounds the sum once, unlike invoice cost per line.
+    $costParty = $db->insert('parties', ['name' => 'Commission cost customer', 'created_at' => now()]);
+    $costData = ['party_id' => $costParty, 'channel' => 'partner', 'partner_id' => $partner, 'issue_date' => '2026-01-07', 'due_date' => null];
+    $costInvoice = $invoices->createDraft($costData, [
+        ['title' => 'half cost one', 'quantity' => '0.5', 'unit_price' => 1000, 'cost_price' => 1],
+        ['title' => 'half cost two', 'quantity' => '0.5', 'unit_price' => 1000, 'cost_price' => 1],
+    ]);
+    $invoices->issue($costInvoice);
+    $costCalc = $db->one('SELECT gross_profit, formula_snapshot FROM commission_calculations WHERE invoice_id = ?', [$costInvoice]);
+    $costSnapshot = json_decode($costCalc['formula_snapshot'], true, 512, JSON_THROW_ON_ERROR);
+    $check((int) $costSnapshot['cost_basis'] === 1 && (int) $costCalc['gross_profit'] === 999, 'commission costs sum before one rounding');
+    $check((int) $db->value('SELECT cost_total FROM invoices WHERE id = ?', [$costInvoice]) === 2, 'invoice cost keeps distinct per-line rounding');
+    $invoices->cancel($costInvoice, 'cost test reversal');
+    $bigCostInvoice = $invoices->createDraft($costData, [['title' => 'large cost', 'quantity' => '0.1234', 'unit_price' => 9007199254740993, 'cost_price' => 9007199254740993]]);
+    $invoices->issue($bigCostInvoice);
+    $bigCostCalc = $db->one('SELECT gross_profit, formula_snapshot FROM commission_calculations WHERE invoice_id = ?', [$bigCostInvoice]);
+    $bigCostSnapshot = json_decode($bigCostCalc['formula_snapshot'], true, 512, JSON_THROW_ON_ERROR);
+    $check((int) $bigCostSnapshot['cost_basis'] === 1111488388035039 && (int) $bigCostCalc['gross_profit'] === 0, 'large commission cost and profit exact');
+    $invoices->cancel($bigCostInvoice, 'large cost reversal');
+    $check($ledger->partyBalance($costParty, '1201') === 0, 'commission cost fixtures reverse without receivable remainder');
+
     // The selected product receives a proportional invoice discount, rounded once.
     $specificPartner = $db->insert('parties', ['name' => 'Discount ratio partner', 'created_at' => now()]);
     $db->insert('party_roles', ['party_id' => $specificPartner, 'role_code' => 'sales_partner', 'created_at' => now()]);

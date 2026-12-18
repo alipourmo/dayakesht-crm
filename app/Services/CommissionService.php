@@ -39,7 +39,11 @@ final class CommissionService
         $invoiceSubtotal = max(1, (int) $invoice['subtotal']);
         $allocatedInvoiceDiscount = ExactRialMath::proportion((int) $invoice['discount_total'], $selectedSales, $invoiceSubtotal, 'half_up');
         $basis = max(0, $selectedSales - $allocatedInvoiceDiscount);
-        $cost = (int) round(array_sum(array_map(fn($item) => (float) $item['quantity'] * (int) $item['cost_price'], $matching)));
+        // Historically the sum, not each line, was rounded once. Preserve that
+        // policy while retaining all four quantity decimals through the sum.
+        $cost = ExactRialMath::sumQuantityProducts(array_map(fn($item) => [
+            'quantity' => (string) $item['quantity'], 'rials' => (int) $item['cost_price'],
+        ], $matching), 'half_up');
         $profit = $basis - $cost;
         $quantity = array_sum(array_map(fn($item) => (float) $item['quantity'], $matching));
         if ($basis < (int) $rule['threshold_amount']) {

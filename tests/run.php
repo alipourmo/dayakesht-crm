@@ -163,6 +163,21 @@ test('Exact rial arithmetic agrees with independently generated integer referenc
     foreach ($vectors['conversions'] as $v) {
         assertSameValue((int) $v['rials'], \Dayakesht\Services\ExactRialMath::tomanToRialsRounded($v['toman']), 'toman=' . $v['toman']);
     }
+    foreach ($vectors['sums'] as $v) {
+        $items = array_map(fn($item) => ['quantity' => $item['quantity'], 'rials' => (int) $item['rials']], $v['items']);
+        foreach (['floor', 'half_up'] as $mode) assertSameValue((int) $v[$mode], \Dayakesht\Services\ExactRialMath::sumQuantityProducts($items, $mode), 'sum mode=' . $mode);
+    }
+});
+
+test('Exact quantity product sums round once and reject overflow', function () {
+    $sum = fn($items) => \Dayakesht\Services\ExactRialMath::sumQuantityProducts($items, 'half_up');
+    assertSameValue(1, $sum([['quantity' => '0.5', 'rials' => 1], ['quantity' => '0.5', 'rials' => 1]]));
+    assertSameValue(1111488388035039, $sum([['quantity' => '0.1234', 'rials' => 9007199254740993]]));
+    assertSameValue(PHP_INT_MAX, $sum([['quantity' => '1', 'rials' => PHP_INT_MAX]]));
+    $thrown = false; try { $sum([['quantity' => '1', 'rials' => PHP_INT_MAX], ['quantity' => '0.5', 'rials' => 1]]); } catch (OverflowException) { $thrown = true; }
+    assertTrueValue($thrown, 'sum overflow accepted');
+    $thrown = false; try { $sum([['quantity' => '0.00001', 'rials' => 1]]); } catch (InvalidArgumentException) { $thrown = true; }
+    assertTrueValue($thrown, 'invalid sum quantity accepted');
 });
 
 test('Exact signed toman conversion handles rounding, exponent and BIGINT boundaries', function () {

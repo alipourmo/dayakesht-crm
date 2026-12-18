@@ -19,6 +19,22 @@ final class ExactRialMath
         return self::roundedRatio(self::multiply($scaled, (string) $rials), $denominator, $rounding);
     }
 
+    /** Sum unrounded quantity × rial products, then round exactly once. */
+    public static function sumQuantityProducts(array $items, string $rounding): int
+    {
+        $total = '0';
+        foreach ($items as $item) {
+            $quantity = $item['quantity'];
+            $rials = $item['rials'];
+            if (!is_string($quantity) || !is_int($rials) || $rials < 0 || !preg_match('/\A([0-9]{1,14})(?:\.([0-9]{1,4}))?\z/D', $quantity, $parts)) {
+                throw new InvalidArgumentException('مقدار یا مبلغ معتبر نیست.');
+            }
+            $scaled = self::normalize($parts[1] . str_pad($parts[2] ?? '', 4, '0'));
+            $total = self::add($total, self::multiply($scaled, (string) $rials));
+        }
+        return self::roundedRatio($total, '10000', $rounding);
+    }
+
     public static function proportion(int $rials, int $numerator, int $denominator, string $rounding): int
     {
         if ($rials < 0 || $numerator < 0 || $denominator <= 0) throw new InvalidArgumentException('نسبت مالی معتبر نیست.');

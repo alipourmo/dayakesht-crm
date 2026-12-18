@@ -40,7 +40,16 @@ def vectors() -> dict:
             denominator = 10**(-shift)
             result = (mantissa * 2 + denominator) // (2 * denominator)
         conversions.append({'toman': value, 'rials': str(-result if negative else result)})
-    return {'quantities': quantities, 'ratios': ratios, 'conversions': conversions}
+    sums = []
+    for i in range(120):
+        items, total = [], 0
+        for j in range(1 + number(f'count:{i}', 5)):
+            quantity = number(f'sum-quantity:{i}:{j}', 100_000)
+            price = number(f'sum-price:{i}:{j}', 10**16)
+            total += quantity * price
+            items.append({'quantity': f'{quantity // 10000}.{quantity % 10000:04}', 'rials': str(price)})
+        sums.append({'items': items, 'floor': str(total // 10000), 'half_up': str((total + 5000) // 10000)})
+    return {'quantities': quantities, 'ratios': ratios, 'conversions': conversions, 'sums': sums}
 
 
 def main() -> None:
