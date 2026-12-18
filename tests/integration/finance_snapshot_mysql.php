@@ -6,7 +6,7 @@ $_SESSION = [];
 $payments = new \Dayakesht\Services\PaymentService();
 $invoices = new \Dayakesht\Services\InvoiceService();
 
-if (in_array(($argv[1] ?? ''), ['worker', 'eligibility', 'race', 'credit-race'], true)) {
+if (in_array(($argv[1] ?? ''), ['worker', 'eligibility', 'race', 'credit-race', 'payout-race'], true)) {
     if (count($argv) !== 4 || !ctype_digit($argv[2]) || !ctype_digit($argv[3])) exit(2);
     if ($db->value('SELECT @@transaction_isolation') !== 'REPEATABLE-READ') throw new RuntimeException('Expected MySQL REPEATABLE READ');
     $db->pdo()->beginTransaction();
@@ -19,6 +19,8 @@ if (in_array(($argv[1] ?? ''), ['worker', 'eligibility', 'race', 'credit-race'],
             (new \Dayakesht\Services\CommissionService())->updateEligibilityForInvoice((int) $argv[3]);
         } elseif ($argv[1] === 'credit-race') {
             $invoices->creditNote((int) $argv[3], 60000, 'Concurrent disposable test');
+        } elseif ($argv[1] === 'payout-race') {
+            (new \Dayakesht\Services\CommissionService())->payout((int) $argv[2], 6000, ['method' => 'cash', 'payment_date' => '2026-01-03 12:00:00']);
         } else {
             $payments->post((int) $argv[2]);
         }
@@ -29,7 +31,7 @@ if (in_array(($argv[1] ?? ''), ['worker', 'eligibility', 'race', 'credit-race'],
         echo "REJECTED\n";
     } catch (PDOException $e) {
         if ($db->pdo()->inTransaction()) $db->pdo()->rollBack();
-        if (!in_array($argv[1], ['race', 'credit-race'], true) || $e->getCode() !== '40001') throw $e;
+        if (!in_array($argv[1], ['race', 'credit-race', 'payout-race'], true) || $e->getCode() !== '40001') throw $e;
         echo "DEADLOCK\n";
     }
     exit;
@@ -188,6 +190,49 @@ try {
     if ((int) $db->value('SELECT COUNT(*) FROM journal_entries WHERE source_type = ? AND source_id = ?', ['credit_note', $invoice5]) !== 1) throw new RuntimeException('Concurrent credit journals incorrect');
     if ($db->value('SELECT status FROM invoices WHERE id = ?', [$invoice5]) !== 'partial') throw new RuntimeException('Concurrent credit invoice status incorrect');
     echo "PASS: concurrent credit notes leave one correction and balanced remaining invoice\n";
+} finally {
+    foreach ($workers as $worker) if (is_resource($worker['proc'])) { proc_terminate($worker['proc']); proc_close($worker['proc']); }
+}
+
+// Concurrent payouts cannot both spend the same commission entitlement.
+$payoutPartner = $db->insert('parties', ['name' => 'Concurrent payout partner', 'created_at' => now()]);
+$db->insert('party_roles', ['party_id' => $payoutPartner, 'role_code' => 'sales_partner', 'created_at' => now()]);
+$db->insert('commission_rules', ['name' => 'Concurrent payout rule', 'partner_id' => $payoutPartner, 'channel' => 'partner', 'calculation_type' => 'percent_sales', 'rate' => '10.0000', 'starts_on' => '2025-01-01', 'created_at' => now()]);
+$invoice6 = $invoices->createDraft(['party_id' => $party, 'channel' => 'partner', 'partner_id' => $payoutPartner, 'issue_date' => '2026-01-01', 'due_date' => null], [['title' => 'Concurrent payouts', 'quantity' => '1', 'unit_price' => 100000]]);
+$invoices->issue($invoice6);
+$receipt = $payments->createReceipt(['party_id' => $party, 'amount' => 100000, 'method' => 'cash', 'payment_date' => '2026-01-02 12:00:00'], [$invoice6 => 100000]);
+$payments->post($receipt);
+$workers = [];
+try {
+    for ($i = 0; $i < 2; $i++) {
+        $proc = proc_open([PHP_BINARY, __FILE__, 'payout-race', (string) $payoutPartner, (string) $invoice6], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (!is_resource($proc)) throw new RuntimeException('Could not start payout race worker');
+        stream_set_timeout($pipes[1], 60);
+        $workers[] = ['proc' => $proc, 'pipes' => $pipes];
+    }
+    foreach ($workers as $worker) {
+        if (trim((string) fgets($worker['pipes'][1])) !== 'READY') throw new RuntimeException('Payout race worker not ready');
+    }
+    foreach ($workers as $worker) { fwrite($worker['pipes'][0], "GO\n"); fclose($worker['pipes'][0]); }
+    $results = [];
+    foreach ($workers as &$worker) {
+        $out = trim((string) stream_get_contents($worker['pipes'][1])); $err = stream_get_contents($worker['pipes'][2]);
+        fclose($worker['pipes'][1]); fclose($worker['pipes'][2]);
+        $exit = proc_close($worker['proc']); $worker['proc'] = null;
+        if ($exit !== 0 || !in_array($out, ['POSTED', 'REJECTED', 'DEADLOCK'], true)) throw new RuntimeException("Unexpected payout race result: $out $err");
+        $results[] = $out;
+    }
+    unset($worker);
+    if (count(array_filter($results, fn($result) => $result === 'POSTED')) !== 1) throw new RuntimeException('Concurrent payout race did not commit exactly once');
+    $calc = $db->one('SELECT eligible_amount, paid_amount FROM commission_calculations WHERE invoice_id = ?', [$invoice6]);
+    if ((int) $calc['eligible_amount'] !== 10000 || (int) $calc['paid_amount'] !== 6000) throw new RuntimeException('Concurrent payout commission balances incorrect');
+    $payout = $db->one('SELECT id, amount, status, payment_id, journal_entry_id FROM commission_payouts WHERE partner_id = ?', [$payoutPartner]);
+    if (!$payout || (int) $payout['amount'] !== 6000 || $payout['status'] !== 'posted') throw new RuntimeException('Concurrent payout record incorrect');
+    if ((int) $db->value('SELECT COUNT(*) FROM commission_payouts WHERE partner_id = ?', [$payoutPartner]) !== 1) throw new RuntimeException('Duplicate payout persisted');
+    if ((int) $db->value('SELECT COUNT(*) FROM payments WHERE reference_type = ? AND reference_id = ? AND status = ?', ['commission_payout', $payout['id'], 'posted']) !== 1) throw new RuntimeException('Concurrent payout payment missing');
+    $journal = $db->one('SELECT SUM(debit) debit, SUM(credit) credit FROM journal_lines WHERE journal_entry_id = ?', [$payout['journal_entry_id']]);
+    if ((int) $journal['debit'] !== 6000 || (int) $journal['credit'] !== 6000) throw new RuntimeException('Concurrent payout journal incorrect');
+    echo "PASS: concurrent payouts leave one payment and correct commission balance\n";
 } finally {
     foreach ($workers as $worker) if (is_resource($worker['proc'])) { proc_terminate($worker['proc']); proc_close($worker['proc']); }
 }
