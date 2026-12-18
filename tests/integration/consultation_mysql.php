@@ -115,6 +115,23 @@ try {
     if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'lab_delivery')) !== 0) throw new RuntimeException('Delivery timeline leaked');
     try { $deliveryService->listForCase($id); throw new RuntimeException('Revoked delivery access retained'); } catch (DomainException $e) { /* expected */ }
     $grant('lab_deliveries.view');
+    try { $deliveryService->correct($id, $deliveryId, '1403/01/02', 'Correct recipient', 'Reason', 0); throw new RuntimeException('Unauthorized correction accepted'); } catch (DomainException $e) { /* expected */ }
+    $grant('lab_deliveries.correct');
+    foreach ([['1402/12/29', 'Recipient', 'Reason', 0], ['1499/01/01', 'Recipient', 'Reason', 0], ['1403/01/02', '', 'Reason', 0], ['1403/01/02', 'Recipient', '', 0], ['1403/01/02', 'Recipient', str_repeat('a', 501), 0], ['1403/01/02', 'Recipient', 'Reason', 'bad']] as [$date, $recipient, $reason, $expected]) {
+        try { $deliveryService->correct($id, $deliveryId, $date, $recipient, $reason, $expected); throw new RuntimeException('Invalid delivery correction accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    }
+    try { $deliveryService->correct($foreignCase, $deliveryId, '1403/01/02', 'Recipient', 'Reason', 0); throw new RuntimeException('Cross-case correction accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    $deliveryCorrection = $deliveryService->correct($id, $deliveryId, '۱۴۰۳/۰۱/۰۲', 'Correct recipient', 'Corrected entry', 0);
+    try { $deliveryService->correct($id, $deliveryId, '1403/01/03', 'Stale recipient', 'Stale', 0); throw new RuntimeException('Stale correction accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    $latestCorrection = $deliveryService->correct($id, $deliveryId, '1403/01/03', 'Latest recipient', 'Additional correction', $deliveryCorrection);
+    $corrections = $deliveryService->correctionsForCase($id);
+    if (count($corrections) !== 2 || (int) $corrections[0]['id'] !== $latestCorrection || $corrections[0]['recipient_name'] !== 'Latest recipient' || $db->value('SELECT recipient_name FROM laboratory_deliveries WHERE id = ?', [$deliveryId]) !== 'Test recipient') throw new RuntimeException('Append-only correction history incorrect');
+    if ((int) $db->value('SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ? AND action = ?', ['consultation', $id, 'correct_lab_delivery']) !== 2) throw new RuntimeException('Delivery correction audit missing');
+    if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'lab_delivery_correction')) !== 2) throw new RuntimeException('Delivery correction timeline missing');
+    $db->execute('DELETE rp FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ? AND p.code = ?', [$role, 'lab_deliveries.view']);
+    try { $deliveryService->correctionsForCase($id); throw new RuntimeException('Revoked correction access retained'); } catch (DomainException $e) { /* expected */ }
+    if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'lab_delivery_correction')) !== 0) throw new RuntimeException('Delivery correction timeline leaked');
+    $grant('lab_deliveries.view');
     $resultService = new \Dayakesht\Services\LaboratoryResultService();
     try { $resultService->listForCase($id); throw new RuntimeException('Result visible without permission'); } catch (DomainException $e) { /* expected */ }
     $grant('lab_results.create');

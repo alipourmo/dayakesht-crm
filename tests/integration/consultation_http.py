@@ -127,6 +127,18 @@ try:
         assert request(sample_client, case_path + '/lab-deliveries', delivery_form)[0] == 302
         status, delivery_page, _ = request(sample_client, case_path)
         assert status == 200 and b'DELIVERY-HTTP-MARKER' in delivery_page and 'ثبت تحویل نمونه'.encode() in delivery_page
+        delivery_match = re.search(rb'name="delivery_id" value="(\d+)"', delivery_page)
+        assert delivery_match, 'Delivery correction form missing'
+        correction_fields = {'_token': sample_csrf, 'delivery_id': delivery_match.group(1).decode(), 'expected_correction_id': '0', 'delivered_on': '1403/01/02', 'recipient_name': 'CORRECTED-DELIVERY-MARKER', 'reason': 'HTTP correction test'}
+        correction_data = urllib.parse.urlencode(correction_fields).encode()
+        assert request(lab_only, case_path + '/lab-delivery-corrections', correction_data)[0] == 403
+        assert request(sample_client, case_path + '/lab-delivery-corrections', urllib.parse.urlencode(dict(correction_fields, _token='')).encode())[0] == 419
+        assert request(sample_client, case_path + '/lab-delivery-corrections', correction_data)[0] == 302
+        status, corrected_delivery, _ = request(sample_client, case_path)
+        assert status == 200 and b'CORRECTED-DELIVERY-MARKER' in corrected_delivery and b'DELIVERY-HTTP-MARKER' in corrected_delivery
+        assert request(sample_client, case_path + '/lab-delivery-corrections', correction_data)[0] == 302
+        status, stale_delivery, _ = request(sample_client, case_path)
+        assert status == 200 and 'اطلاعات تحویل تغییر کرده است'.encode() in stale_delivery
         status, limited_delivery_page, _ = request(lab_only, case_path)
         assert status == 200 and b'DELIVERY-HTTP-MARKER' not in limited_delivery_page and 'ثبت تحویل نمونه'.encode() not in limited_delivery_page
         assert request(lab_only, case_path + '/lab-results', result_form)[0] == 403

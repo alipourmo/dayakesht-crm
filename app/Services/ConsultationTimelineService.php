@@ -46,6 +46,8 @@ final class ConsultationTimelineService
                 if (Auth::can('lab_deliveries.view')) {
                     $rows = $db->select('SELECT d.id, d.created_at event_at, u.name actor FROM laboratory_deliveries d JOIN laboratory_requests r ON r.id = d.laboratory_request_id JOIN consultation_samples s ON s.id = r.sample_id LEFT JOIN users u ON u.id = d.created_by WHERE s.consultation_id = ? ORDER BY d.id DESC LIMIT 200', [$caseId]);
                     $add('lab_delivery', $rows, static fn(array $r): string => 'ثبت تحویل نمونه');
+                    $rows = $db->select('SELECT c.id, c.created_at event_at, u.name actor FROM laboratory_delivery_corrections c JOIN laboratory_deliveries d ON d.id = c.delivery_id JOIN laboratory_requests r ON r.id = d.laboratory_request_id JOIN consultation_samples s ON s.id = r.sample_id LEFT JOIN users u ON u.id = c.created_by WHERE s.consultation_id = ? ORDER BY c.id DESC LIMIT 200', [$caseId]);
+                    $add('lab_delivery_correction', $rows, static fn(array $r): string => 'ثبت اصلاحیه تحویل نمونه');
                 }
                 if (Auth::can('lab_results.view')) {
                     $rows = $db->select('SELECT v.id, v.created_at event_at, u.name actor FROM laboratory_results v JOIN laboratory_requests r ON r.id = v.laboratory_request_id JOIN consultation_samples s ON s.id = r.sample_id LEFT JOIN users u ON u.id = v.created_by WHERE s.consultation_id = ? ORDER BY v.id DESC LIMIT 200', [$caseId]);

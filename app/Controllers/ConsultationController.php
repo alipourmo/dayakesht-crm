@@ -43,6 +43,16 @@ final class ConsultationController extends Controller
         $this->success('پرونده مشاوره ثبت شد.', 'consultations/' . $id);
     }
 
+    public function correctLabDelivery(int $id): void
+    {
+        try {
+            (new LaboratoryDeliveryService())->correct($id, $_POST['delivery_id'] ?? null, (string) ($_POST['delivered_on'] ?? ''), (string) ($_POST['recipient_name'] ?? ''), (string) ($_POST['reason'] ?? ''), $_POST['expected_correction_id'] ?? null);
+        } catch (InvalidArgumentException|\DomainException $e) {
+            $this->fail($e->getMessage(), 'consultations/' . $id);
+        }
+        $this->success('اصلاحیه تحویل ثبت شد.', 'consultations/' . $id);
+    }
+
     public function createLabDelivery(int $id): void
     {
         try {
@@ -183,6 +193,7 @@ final class ConsultationController extends Controller
         }
         $labResults = $labRequests !== null && \Dayakesht\Core\Auth::can('lab_results.view') ? (new LaboratoryResultService())->listForCase($id) : null;
         $labDeliveries = $labRequests !== null && \Dayakesht\Core\Auth::can('lab_deliveries.view') ? (new LaboratoryDeliveryService())->listForCase($id) : null;
-        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes, 'followups' => $followups, 'attachments' => $attachments, 'timeline' => $timeline, 'samples' => $samples, 'labRequests' => $labRequests, 'laboratories' => $laboratories, 'labResults' => $labResults, 'labDeliveries' => $labDeliveries]);
+        $deliveryCorrections = $labDeliveries !== null ? (new LaboratoryDeliveryService())->correctionsForCase($id) : null;
+        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes, 'followups' => $followups, 'attachments' => $attachments, 'timeline' => $timeline, 'samples' => $samples, 'labRequests' => $labRequests, 'laboratories' => $laboratories, 'labResults' => $labResults, 'labDeliveries' => $labDeliveries, 'deliveryCorrections' => $deliveryCorrections]);
     }
 }
