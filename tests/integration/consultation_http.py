@@ -431,6 +431,34 @@ try:
         payment_fields = {'_token': finance_csrf, 'request_key': key_match.group(1).decode(), 'party_id': fixture['party'], 'type': 'receipt', 'amount': '100.05', 'method': 'cash', 'payment_date': '1404/10/11', 'tracking_number': 'precision-http-' + precise_id, f'allocations[{precise_id}]': '100.05'}
         atomic_args = ['php', 'tests/integration/http_payment_atomic_state.php', str(fixture['party']), str(fixture['user_ids']['finance']), payment_fields['request_key']]
         initial_state = json.loads(subprocess.check_output(atomic_args))
+        invalid_cases = [
+            ('amount', 'bad', 'مبلغ تراکنش معتبر نیست'),
+            ('amount', '', 'مبلغ تراکنش الزامی است'),
+            ('amount', '-1', 'مبلغ تراکنش معتبر نیست'),
+            (f'allocations[{precise_id}]', 'bad', 'مبلغ تخصیص معتبر نیست'),
+            (f'allocations[{precise_id}]', '-1', 'مبلغ تخصیص معتبر نیست'),
+            (f'allocations[{precise_id}]', '0.01', 'مبلغ تخصیص کمتر از حد قابل ثبت است'),
+            ('payment_date', '1402/12/30', 'تاریخ تراکنش شمسی معتبر نیست'),
+            ('payment_date', '', 'تاریخ تراکنش شمسی معتبر نیست'),
+            ('payment_date', '9999/01/01', 'تاریخ تراکنش شمسی معتبر نیست'),
+            ('method', 'invalid', 'روش تراکنش معتبر نیست'),
+            ('type', 'invalid', 'نوع تراکنش معتبر نیست'),
+            ('request_key', '', 'شناسه درخواست معتبر نیست'),
+        ]
+        for field, value, message in invalid_cases:
+            invalid = payment_fields.copy(); invalid[field] = value
+            status, _, headers = request(finance, '/payments', urllib.parse.urlencode(invalid).encode())
+            assert status == 302 and '/payments/create?' in headers.get('Location', '')
+            assert message.encode() in request(finance, payment_form_path)[1]
+            assert json.loads(subprocess.check_output(atomic_args)) == initial_state, f'Invalid {field} changed financial state'
+        invalid = payment_fields.copy(); invalid['method'] = 'cheque'; invalid['cheque[due_date]'] = '1402/12/30'
+        assert request(finance, '/payments', urllib.parse.urlencode(invalid).encode())[0] == 302
+        assert 'سررسید چک شمسی معتبر نیست'.encode() in request(finance, payment_form_path)[1]
+        assert json.loads(subprocess.check_output(atomic_args)) == initial_state
+        invalid = payment_fields.copy(); del invalid[f'allocations[{precise_id}]']; invalid[f'allocations[{precise_id}][]'] = '100'
+        assert request(finance, '/payments', urllib.parse.urlencode(invalid).encode())[0] == 302
+        assert 'مبلغ تخصیص معتبر نیست'.encode() in request(finance, payment_form_path)[1]
+        assert json.loads(subprocess.check_output(atomic_args)) == initial_state
         over_due = payment_fields.copy()
         over_due['amount'] = over_due[f'allocations[{precise_id}]'] = '111148838803504'
         status, _, headers = request(finance, '/payments', urllib.parse.urlencode(over_due).encode())
@@ -442,8 +470,10 @@ try:
         status, _, headers = request(finance, '/payments', urllib.parse.urlencode(invalid_cheque).encode())
         assert status == 302 and '/payments/create?' in headers.get('Location', '')
         assert json.loads(subprocess.check_output(atomic_args)) == initial_state, 'Failed cheque retained a partial ledger or key'
-        # Reusing the same key after rollback is safe; after success it remains
-        # claimed and a repeated submission must not create another receipt.
+        # Persian digits and a fractional rial round exactly; reusing the same
+        # key after rollback is safe, but not after a successful submission.
+        payment_fields['amount'] = payment_fields[f'allocations[{precise_id}]'] = '۱۰۰.۰۵'
+        payment_fields['payment_date'] = '۱۴۰۴/۱۰/۱۱'
         status, _, headers = request(finance, '/payments', urllib.parse.urlencode(payment_fields).encode())
         payment_match = re.search(r'/payments/(\d+)$', headers.get('Location', ''))
         assert status == 302 and payment_match, 'Receipt not created'
