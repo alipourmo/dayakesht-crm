@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Real HTTP upload/download check. Runs only in disposable GitHub Actions DB."""
+import base64
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[2]
+os.chdir(ROOT)
+if os.environ.get('GITHUB_ACTIONS') != 'true':
+    raise SystemExit('Refusing: HTTP test runs only in disposable GitHub Actions CI')
+# The fixture checks all test-DB guard conditions and the marker before writing.
+fixture = json.loads(subprocess.check_output(['php', 'tests/integration/consultation_http_fixture.php']))
+env_path = ROOT / '.env'
+# Refuse to overwrite an existing deployment's environment file.
+with env_path.open('x', encoding='utf-8') as env_file:
+    env_file.write('# disposable CI environment; DB settings are inherited\n')
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+def client():
+    return urllib.request.build_opener(NoRedirect(), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+def request(c, path, data=None, headers=None):
+    req = urllib.request.Request(base + path, data=data, headers=headers or {})
+    try:
+        response = c.open(req, timeout=10)
+    except urllib.error.HTTPError as err:
+        response = err
+    with response:
+        body = response.read()
+        if response.status >= 500:
+            log.flush()
+            log.seek(0)
+            raise RuntimeError(f'HTTP {response.status} on {path}; server log: {log.read().decode(errors="replace")}')
+        return response.status, body, response.headers
+
+def token(body):
+    match = re.search(rb'name="_token" value="([a-f0-9]+)"', body)
+    if not match:
+        raise AssertionError('CSRF token missing from rendered page')
+    return match.group(1).decode()
+
+def login(c, username, token_page):
+    status, body, _ = request(c, '/login')
+    assert status == 200
+    form = urllib.parse.urlencode({'_token': token(body), 'username': username, 'password': fixture['password']}).encode()
+    status, _, _ = request(c, '/login', form)
+    assert status == 302, f'login failed: {status}'
+    status, body, _ = request(c, token_page)
+    assert status == 200, f'authenticated page failed: {status}'
+    return token(body), body
+
+def multipart(csrf, content, filename):
+    boundary = 'testBoundary198274'
+    chunks = [f'--{boundary}\r\nContent-Disposition: form-data; name="_token"\r\n\r\n{csrf}\r\n'.encode(),
+              f'--{boundary}\r\nContent-Disposition: form-data; name="attachment"; filename="{filename}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode(),
+              content, f'\r\n--{boundary}--\r\n'.encode()]
+    return b''.join(chunks), {'Content-Type': 'multipart/form-data; boundary=' + boundary}
+
+server = None
+try:
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        port = listener.getsockname()[1]
+    base = f'http://127.0.0.1:{port}'
+    env = os.environ.copy()
+    for target, source in [('DB_HOST','TEST_DB_HOST'), ('DB_PORT','TEST_DB_PORT'), ('DB_DATABASE','TEST_DB_NAME'), ('DB_USERNAME','TEST_DB_USER'), ('DB_PASSWORD','TEST_DB_PASSWORD')]:
+        env[target] = env.get(source, '')
+    env.update({'APP_URL': base, 'APP_FORCE_HTTPS': 'false', 'APP_DEBUG': 'false'})
+    with tempfile.TemporaryFile() as log:
+        server = subprocess.Popen(['php', '-S', f'127.0.0.1:{port}', '-t', 'public', 'public/index.php'], env=env, stdout=log, stderr=log)
+        for _ in range(100):
+            if server.poll() is not None:
+                raise RuntimeError('HTTP test server exited')
+            try:
+                with socket.create_connection(('127.0.0.1', port), timeout=0.1):
+                    break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            raise RuntimeError('HTTP test server did not start')
+        case = fixture['cases']['new']
+        closed = fixture['cases']['closed']
+        case_path = f'/consultations/{case}'
+        allowed = client()
+        csrf, _ = login(allowed, fixture['users']['allowed'], case_path)
+        # A genuine 1x1 PNG, detected by finfo rather than the client MIME type.
+        png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
+        data, headers = multipart('', png, 'valid.png')
+        assert request(allowed, case_path + '/attachments', data, headers)[0] == 419
+        data, headers = multipart(csrf, png, 'valid.png')
+        assert request(allowed, case_path + '/attachments', data, headers)[0] == 302
+        status, body, _ = request(allowed, case_path)
+        assert status == 200
+        match = re.search(rb'/attachments/(\d+)', body)
+        assert match, 'uploaded file link missing'
+        attachment = int(match.group(1))
+        status, received, headers = request(allowed, f'/attachments/{attachment}')
+        assert status == 200 and received == png and headers.get('X-Content-Type-Options') == 'nosniff'
+        denied = client()
+        denied_csrf, _ = login(denied, fixture['users']['denied'], '/notifications')
+        assert request(denied, f'/attachments/{attachment}')[0] == 403
+        assert request(client(), f'/attachments/{attachment}')[0] == 302
+        data, headers = multipart(denied_csrf, png, 'denied.png')
+        assert request(denied, case_path + '/attachments', data, headers)[0] == 302
+        data, headers = multipart(csrf, b'not an allowed file', 'invalid.txt')
+        assert request(allowed, case_path + '/attachments', data, headers)[0] == 302
+        data, headers = multipart(csrf, png, 'closed.png')
+        assert request(allowed, f'/consultations/{closed}/attachments', data, headers)[0] == 302
+        subprocess.run(['php', 'tests/integration/consultation_http_verify.php', str(case), str(closed), str(attachment)], check=True)
+        print('PASS: HTTP login, CSRF, private upload/download, authorization, file validation and closed case')
+finally:
+    if server is not None:
+        server.terminate()
+        server.wait(timeout=10)
+    env_path.unlink(missing_ok=True)

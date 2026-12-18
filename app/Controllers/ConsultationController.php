@@ -3,6 +3,8 @@ namespace Dayakesht\Controllers;
 
 use Dayakesht\Services\ConsultationService;
 use Dayakesht\Services\ConsultationFollowupService;
+use Dayakesht\Services\ConsultationAttachmentService;
+use Dayakesht\Services\AttachmentUploadException;
 use InvalidArgumentException;
 
 final class ConsultationController extends Controller
@@ -30,6 +32,16 @@ final class ConsultationController extends Controller
             $this->fail($e->getMessage(), 'consultations/create');
         }
         $this->success('پرونده مشاوره ثبت شد.', 'consultations/' . $id);
+    }
+
+    public function uploadAttachment(int $id): void
+    {
+        try {
+            (new ConsultationAttachmentService())->upload($id, $_FILES['attachment'] ?? []);
+        } catch (InvalidArgumentException|\DomainException|AttachmentUploadException $e) {
+            $this->fail($e->getMessage(), 'consultations/' . $id);
+        }
+        $this->success('پیوست پرونده ثبت شد.', 'consultations/' . $id);
     }
 
     public function myFollowups(): void
@@ -112,6 +124,7 @@ final class ConsultationController extends Controller
         $assignments = $this->db()->select('SELECT h.*, a.name from_name, b.name to_name, u.name actor_name FROM consultation_assignment_history h LEFT JOIN users a ON a.id = h.from_user_id LEFT JOIN users b ON b.id = h.to_user_id LEFT JOIN users u ON u.id = h.changed_by WHERE h.consultation_id = ? ORDER BY h.id DESC', [$id]);
         $notes = (new ConsultationService())->notes($id);
         $followups = $this->db()->select('SELECT f.*, u.name assignee_name FROM consultation_followups f JOIN users u ON u.id = f.assigned_user_id WHERE f.consultation_id = ? ORDER BY f.id DESC', [$id]);
-        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes, 'followups' => $followups]);
+        $attachments = $this->db()->select('SELECT id, original_name, size, created_at FROM attachments WHERE entity_type = ? AND entity_id = ? ORDER BY id DESC', ['consultation', $id]);
+        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes, 'followups' => $followups, 'attachments' => $attachments]);
     }
 }

@@ -1,0 +1,30 @@
+<?php
+declare(strict_types=1);
+// Only a marked, explicitly permitted loopback test DB is accepted.
+require __DIR__ . '/test_db.php';
+if (getenv('GITHUB_ACTIONS') !== 'true') { fwrite(STDERR, "HTTP fixture is restricted to disposable CI.\n"); exit(2); }
+$tag = bin2hex(random_bytes(8));
+$password = bin2hex(random_bytes(16));
+$users = [];
+$db->execute('INSERT IGNORE INTO permissions (code, name, module) VALUES (?, ?, ?)', ['notifications.view', 'Notifications', 'notifications']);
+foreach (['allowed' => ['consultations.view', 'consultations.upload'], 'denied' => ['consultations.upload', 'notifications.view']] as $name => $permissions) {
+    $user = $db->insert('users', ['name' => 'HTTP test', 'username' => 'http_' . $name . '_' . $tag, 'password_hash' => password_hash($password, PASSWORD_DEFAULT), 'created_at' => now()]);
+    $role = $db->insert('roles', ['code' => 'http_' . $name . '_' . $tag, 'name' => 'HTTP test', 'created_at' => now()]);
+    $db->insert('user_roles', ['user_id' => $user, 'role_id' => $role]);
+    foreach ($permissions as $permission) {
+        $permissionId = $db->value('SELECT id FROM permissions WHERE code = ?', [$permission]);
+        if (!$permissionId) throw new RuntimeException('Missing permission ' . $permission);
+        $db->insert('role_permissions', ['role_id' => $role, 'permission_id' => $permissionId]);
+    }
+    $users[$name] = 'http_' . $name . '_' . $tag;
+}
+$party = $db->insert('parties', ['name' => 'HTTP test party', 'created_at' => now()]);
+$cases = [];
+foreach (['new', 'closed'] as $status) {
+    $cases[$status] = $db->insert('consultations', [
+        'code' => 'HTTP-' . $status . '-' . $tag, 'party_id' => $party, 'title' => 'HTTP case',
+        'request_type' => 'other', 'source' => 'phone', 'description' => 'Test', 'priority' => 'normal',
+        'status' => $status, 'created_at' => now(),
+    ]);
+}
+echo json_encode(['users' => $users, 'password' => $password, 'cases' => $cases], JSON_THROW_ON_ERROR);

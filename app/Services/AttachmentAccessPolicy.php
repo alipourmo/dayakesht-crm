@@ -4,6 +4,7 @@ namespace Dayakesht\Services;
 final class AttachmentAccessPolicy
 {
     private const PERMISSIONS = [
+        'consultation' => 'consultations.view',
         'farm' => 'farms.view',
         'farm_activity' => 'farms.view',
         'expense' => 'expenses.view',
