@@ -45,7 +45,8 @@ final class CommissionController extends Controller
 
     public function storeRule(): void
     {
-        $data = $this->ruleData();
+        try { $data = $this->ruleData(); }
+        catch (\InvalidArgumentException|\OverflowException $e) { $this->fail($e->getMessage(), 'commissions/rules'); }
         $id = $this->db()->insert('commission_rules', $data + ['created_by' => \Dayakesht\Core\Auth::id(), 'created_at' => now()]);
         (new AuditService())->log('create', 'commission_rule', $id, null, $data, 'ایجاد قاعده پورسانت');
         $this->success('قاعده پورسانت ذخیره شد.', 'commissions/rules');
@@ -53,7 +54,8 @@ final class CommissionController extends Controller
 
     public function updateRule(int $id): void
     {
-        $data = $this->ruleData();
+        try { $data = $this->ruleData(); }
+        catch (\InvalidArgumentException|\OverflowException $e) { $this->fail($e->getMessage(), 'commissions/rules'); }
         $old = $this->db()->one('SELECT * FROM commission_rules WHERE id=?', [$id]);
         $this->db()->update('commission_rules', $data + ['updated_at' => now()], 'id=?', [$id]);
         (new AuditService())->log('update', 'commission_rule', $id, $old, $data, 'ویرایش قاعده پورسانت');

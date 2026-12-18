@@ -45,12 +45,14 @@ final class PartyController extends Controller
     public function store(): void
     {
         $data = $this->validated();
-        $id = $this->db()->transaction(function ($db) use ($data) {
-            $id = $db->insert('parties', $this->partyColumns($data) + ['created_by' => Auth::id(), 'created_at' => now()]);
-            $this->syncRoles($id, $data['roles']);
-            $this->syncProfiles($id, $data);
-            return $id;
-        });
+        try {
+            $id = $this->db()->transaction(function ($db) use ($data) {
+                $id = $db->insert('parties', $this->partyColumns($data) + ['created_by' => Auth::id(), 'created_at' => now()]);
+                $this->syncRoles($id, $data['roles']);
+                $this->syncProfiles($id, $data);
+                return $id;
+            });
+        } catch (\InvalidArgumentException|\OverflowException $e) { $this->fail($e->getMessage(), 'parties/create'); }
         (new AuditService())->log('create', 'party', $id, null, $data, 'ایجاد شخص');
         $this->success('شخص با موفقیت ثبت شد.', 'parties/' . $id);
     }
@@ -100,11 +102,13 @@ final class PartyController extends Controller
     {
         $data = $this->validated();
         $old = $this->db()->one('SELECT * FROM parties WHERE id=?', [$id]);
-        $this->db()->transaction(function ($db) use ($id, $data) {
-            $db->update('parties', $this->partyColumns($data) + ['updated_at' => now()], 'id=?', [$id]);
-            $this->syncRoles($id, $data['roles']);
-            $this->syncProfiles($id, $data);
-        });
+        try {
+            $this->db()->transaction(function ($db) use ($id, $data) {
+                $db->update('parties', $this->partyColumns($data) + ['updated_at' => now()], 'id=?', [$id]);
+                $this->syncRoles($id, $data['roles']);
+                $this->syncProfiles($id, $data);
+            });
+        } catch (\InvalidArgumentException|\OverflowException $e) { $this->fail($e->getMessage(), 'parties/' . $id . '/edit'); }
         (new AuditService())->log('update', 'party', $id, $old, $data, 'ویرایش شخص و نقش‌ها');
         $this->success('اطلاعات شخص به‌روزرسانی شد.', 'parties/' . $id);
     }

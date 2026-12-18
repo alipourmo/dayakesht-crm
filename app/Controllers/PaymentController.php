@@ -43,6 +43,13 @@ final class PaymentController extends Controller
 
     public function store(): void
     {
+        // This action creates AND posts the payment in one request, so the
+        // create route permission alone is not sufficient for final posting.
+        if (!Auth::can('payments.post')) {
+            http_response_code(403);
+            $this->view('errors/403', ['title' => 'عدم دسترسی']);
+            return;
+        }
         $type = ($_POST['type'] ?? 'receipt') === 'payment' ? 'payment' : 'receipt';
         $key = $this->claimRequest('payments.store');
         if ($key === false) $this->fail('این درخواست قبلاً ثبت شده است؛ از ثبت تراکنش تکراری جلوگیری شد.', 'payments');

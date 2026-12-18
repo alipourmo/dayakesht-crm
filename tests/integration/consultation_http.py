@@ -177,6 +177,54 @@ try:
         assert status == 200 and 'فاکتور صادر و سند حسابداری آن ثبت شد'.encode() in issued_page
         assert request(finance, invoice_path + '/issue', issue_form)[0] == 302
         subprocess.run(['php', 'tests/integration/http_invoice_verify.php', str(fixture['invoice']), 'issued'], check=True)
+        precise_fields = {'_token': finance_csrf, 'party_id': fixture['party'], 'channel': 'direct', 'partner_id': '', 'issue_date': '1404/10/11', 'due_date': '', 'discount_total': '0', 'shipping_cost': '0', 'other_cost': '0', 'items[0][variant_id]': '', 'items[0][title]': 'HTTP precise amount', 'items[0][quantity]': '0.1234', 'items[0][unit_price]': '900719925474099.3', 'items[0][discount]': '0'}
+        status, _, headers = request(finance, '/invoices', urllib.parse.urlencode(precise_fields).encode())
+        match = re.search(r'/invoices/(\d+)$', headers.get('Location', ''))
+        assert status == 302 and match, 'Precise invoice was not created'
+        precise_id = match.group(1)
+        subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
+        status, edit_page, _ = request(finance, f'/invoices/{precise_id}/edit')
+        assert status == 200 and b'900719925474099.3' in edit_page, 'Edit form lost fractional rial'
+        overflow_fields = precise_fields.copy()
+        overflow_fields['items[0][unit_price]'] = '922337203685477580.8'
+        assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(overflow_fields).encode())[0] == 302
+        status, error_page, _ = request(finance, f'/invoices/{precise_id}/edit')
+        assert status == 200 and 'مبلغ از محدوده'.encode() in error_page
+        subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
+        assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(precise_fields).encode())[0] == 302
+        assert request(finance, f'/invoices/{precise_id}/issue', issue_form)[0] == 302
+        subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_issued'], check=True)
+        create_only = client()
+        create_only_csrf, create_only_page = login(create_only, fixture['users']['payment_create_only'], '/payments/create')
+        assert 'علاوه بر مجوز ثبت به مجوز قطعی‌سازی نیاز دارد'.encode() in create_only_page
+        denied_payment = urllib.parse.urlencode({'_token': create_only_csrf, 'request_key': 'denied-http-post', 'party_id': fixture['party'], 'type': 'receipt', 'amount': '100.05', 'method': 'cash', 'payment_date': '1404/10/11'}).encode()
+        assert request(create_only, '/payments', denied_payment)[0] == 403
+        payment_form_path = '/payments/create?' + urllib.parse.urlencode({'type': 'receipt', 'party_id': fixture['party'], 'invoice_id': precise_id})
+        status, payment_page, _ = request(finance, payment_form_path)
+        assert status == 200
+        key_match = re.search(rb'name="request_key" value="([a-f0-9]+)"', payment_page)
+        assert key_match, 'Payment idempotency key missing'
+        payment_fields = {'_token': finance_csrf, 'request_key': key_match.group(1).decode(), 'party_id': fixture['party'], 'type': 'receipt', 'amount': '100.05', 'method': 'cash', 'payment_date': '1404/10/11', 'tracking_number': 'precision-http-' + precise_id, f'allocations[{precise_id}]': '100.05'}
+        status, _, headers = request(finance, '/payments', urllib.parse.urlencode(payment_fields).encode())
+        payment_match = re.search(r'/payments/(\d+)$', headers.get('Location', ''))
+        assert status == 302 and payment_match, 'Receipt not created'
+        payment_id = payment_match.group(1)
+        subprocess.run(['php', 'tests/integration/http_payment_verify.php', payment_id, precise_id, 'posted'], check=True)
+        assert request(finance, '/payments', urllib.parse.urlencode(payment_fields).encode())[0] == 302
+        status, fresh_page, _ = request(finance, payment_form_path)
+        assert status == 200
+        new_key = re.search(rb'name="request_key" value="([a-f0-9]+)"', fresh_page)
+        assert new_key
+        overflow_payment = payment_fields.copy()
+        overflow_payment['request_key'] = new_key.group(1).decode()
+        overflow_payment['amount'] = '922337203685477580.8'
+        assert request(finance, '/payments', urllib.parse.urlencode(overflow_payment).encode())[0] == 302
+        status, payment_error, _ = request(finance, payment_form_path)
+        assert status == 200 and 'مبلغ از محدوده'.encode() in payment_error
+        subprocess.run(['php', 'tests/integration/http_payment_verify.php', payment_id, precise_id, 'posted'], check=True)
+        void_form = urllib.parse.urlencode({'_token': finance_csrf, 'reason': 'HTTP precision test'}).encode()
+        assert request(finance, f'/payments/{payment_id}/void', void_form)[0] == 302
+        subprocess.run(['php', 'tests/integration/http_payment_verify.php', payment_id, precise_id, 'void'], check=True)
         # Keep two sessions open while the underlying role changes, as on a real host.
         second_session = client()
         second_csrf, second_page = login(second_session, fixture['users']['sample'], case_path)

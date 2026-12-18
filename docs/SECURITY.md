@@ -16,6 +16,7 @@
 - Audit Log عملیات حساس با کاربر، IP، User-Agent، old/new و پوشاندن فیلدهای حساس
 - transaction دیتابیس برای عملیات چندمرحله‌ای و کنترل تراز
 - idempotency برای پرداخت و event key برای اسناد
+- فرم دریافت/پرداخت مستقیماً سند را قطعی می‌کند؛ ارسال آن علاوه بر `payments.create` به `payments.post` نیاز دارد. مجوزهای سایر گردش‌های مالی مانند چک و هزینه مستقل‌اند و همچنان باید جداگانه بررسی شوند.
 - جلوگیری از نمایش خطا در production و ثبت در `storage/logs/app.log`
 - `.env`، app، config، database و storage خارج از DocumentRoot؛ `.htaccess` مکمل است
 - Force HTTPS با پشتیبانی از proxy header

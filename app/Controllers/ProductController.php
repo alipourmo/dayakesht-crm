@@ -82,7 +82,8 @@ final class ProductController extends Controller
     public function storePrice(int $id): void
     {
         $variantId = (int) ($_POST['variant_id'] ?? 0);
-        $price = to_rial($_POST['price'] ?? 0);
+        try { $price = to_rial($_POST['price'] ?? 0); }
+        catch (\InvalidArgumentException|\OverflowException $e) { $this->fail($e->getMessage(), 'products/' . $id); }
         $startsOn = date_only(Jalali::parse($_POST['starts_on'] ?? '')) ?: today();
         $endsOn = date_only(Jalali::parse($_POST['ends_on'] ?? ''));
         if (!$variantId || $price <= 0 || ($endsOn && $endsOn < $startsOn)) $this->fail('اطلاعات قیمت معتبر نیست.', 'products/' . $id);
@@ -96,7 +97,8 @@ final class ProductController extends Controller
 
     public function storeCost(int $id): void
     {
-        $cost = to_rial($_POST['cost'] ?? 0);
+        try { $cost = to_rial($_POST['cost'] ?? 0); }
+        catch (\InvalidArgumentException|\OverflowException $e) { $this->fail($e->getMessage(), 'products/' . $id); }
         if ($cost < 0 || empty($_POST['variant_id'])) $this->fail('بهای تمام‌شده معتبر نیست.', 'products/' . $id);
         $costId = $this->db()->insert('product_cost_history', [
             'variant_id' => (int) $_POST['variant_id'], 'cost' => $cost,

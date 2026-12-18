@@ -79,8 +79,9 @@ jobs:
           if php tests/diagnostics/financial_precision.php; then
             echo "Precision examples passed; other financial acceptance checks remain mandatory."
           else
-            echo "::warning::Financial precision release gate failed. Production use remains blocked; run the diagnostic directly for its nonzero exit status."
+            echo "::warning::Financial precision examples failed. Production use remains blocked; run the diagnostic directly for its nonzero exit status."
           fi
+          echo "::warning::Financial production acceptance is still blocked pending commission precision, concurrency, backup and operational approval."
       - name: Migrate empty disposable database and verify idempotency
         run: |
           php database/migrate.php

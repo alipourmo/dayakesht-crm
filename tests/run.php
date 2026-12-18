@@ -66,9 +66,23 @@ test('Jalali round-trip for 2020-2030', function () {
 
 test('Money conversion uses Rial storage', function () {
     assertSameValue(12340, to_rial('۱٬۲۳۴'));
+    assertSameValue(9007199254740993, to_rial('۹۰۰٬۷۱۹٬۹۲۵٬۴۷۴٬۰۹۹.۳'));
+    assertSameValue(1, to_rial('0.05')); assertSameValue(-1, to_rial('-0.05'));
+    assertSameValue(1000, to_rial('1e2')); assertSameValue(0, to_rial('1e-100000'));
+    assertSameValue(PHP_INT_MAX, to_rial('922337203685477580.7'));
+    assertSameValue(PHP_INT_MIN, to_rial('-922337203685477580.8'));
+    $thrown = false; try { to_rial('922337203685477580.8'); } catch (OverflowException) { $thrown = true; }
+    assertTrueValue($thrown, 'out-of-range toman input accepted');
+    assertSameValue(0, to_rial('not-a-number'));
     assertSameValue(0, to_rial(''));
-    assertSameValue('1،234 تومان', money(12345));
-    assertSameValue(1234, (int) money_input(12345));
+    assertSameValue('1،234.5 تومان', money(12345));
+    assertSameValue('1234.5', money_input(12345));
+    assertSameValue('-0.3 تومان', money(-3));
+    assertSameValue('900،719،925،474،099.3 تومان', money(9007199254740993));
+    assertSameValue('922337203685477580.7', money_input(PHP_INT_MAX));
+    assertSameValue('-922337203685477580.8', money_input(PHP_INT_MIN));
+    assertSameValue(12345, to_rial(money_input(12345)));
+    assertSameValue(PHP_INT_MIN, to_rial(money_input(PHP_INT_MIN)));
 });
 
 test('Invoice totals and historical cost snapshots', function () {
