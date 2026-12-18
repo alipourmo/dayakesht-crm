@@ -64,6 +64,20 @@ try {
     $invoices->cancel($preciseId, 'precision fixture cancellation');
     $check($ledger->partyBalance($party, '1201') === 0, 'precision invoice and receipt reverse without remainder');
 
+    // A mismatch in individual lines matters for commission even if the grand total matches.
+    $lineItems = [['title' => 'line A', 'quantity' => '1', 'unit_price' => 10000], ['title' => 'line B', 'quantity' => '1', 'unit_price' => 10000]];
+    $lineId = $invoices->createDraft($preciseData, $lineItems);
+    $storedLines = $db->select('SELECT id FROM invoice_items WHERE invoice_id = ? ORDER BY sort_order, id', [$lineId]);
+    $db->update('invoice_items', ['line_total' => 9999], 'id = ?', [$storedLines[0]['id']]);
+    $db->update('invoice_items', ['line_total' => 10001], 'id = ?', [$storedLines[1]['id']]);
+    $rejected = false;
+    try { $invoices->issue($lineId); } catch (RuntimeException $e) { $rejected = true; }
+    $check($rejected && $db->value('SELECT status FROM invoices WHERE id = ?', [$lineId]) === 'draft' && (int) $db->value('SELECT COUNT(*) FROM journal_entries WHERE source_type = ? AND source_id = ?', ['invoice', $lineId]) === 0, 'line-level drift blocks posting even when grand total matches');
+    $invoices->updateDraft($lineId, $preciseData, $lineItems);
+    $invoices->issue($lineId);
+    $invoices->cancel($lineId, 'line drift fixture cancellation');
+    $check($ledger->partyBalance($party, '1201') === 0, 'reviewed line drift invoice reverses cleanly');
+
     // Collection-based commission: a cheque does not count until it clears.
     $partner = $db->insert('parties', ['name' => 'Isolated partner test', 'created_at' => now()]);
     $db->insert('party_roles', ['party_id' => $partner, 'role_code' => 'sales_partner', 'created_at' => now()]);

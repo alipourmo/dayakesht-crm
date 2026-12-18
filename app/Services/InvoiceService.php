@@ -119,7 +119,11 @@ final class InvoiceService
             // Old drafts may have been calculated with floating-point rounding or
             // a quantity later rounded by the database. Never silently issue a
             // different sales amount; require an explicit review and resave.
-            if ($calc['subtotal'] !== (int) $invoice['subtotal'] || $calc['grand'] !== (int) $invoice['grand_total']) {
+            $draftChanged = $calc['subtotal'] !== (int) $invoice['subtotal'] || $calc['grand'] !== (int) $invoice['grand_total'];
+            foreach ($items as $index => $storedItem) {
+                if ($calc['items'][$index]['line_total'] !== (int) $storedItem['line_total']) $draftChanged = true;
+            }
+            if ($draftChanged) {
                 throw new RuntimeException('جمع پیش‌نویس با محاسبه دقیق متفاوت است؛ پیش‌نویس را بازبینی و دوباره ذخیره کنید.');
             }
             $db->execute('DELETE FROM invoice_items WHERE invoice_id = ?', [$invoiceId]);
