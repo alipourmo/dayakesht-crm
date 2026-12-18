@@ -49,6 +49,8 @@ try {
     $grant('consultations.update');
     try { $service->updateDetails($id, $update); throw new RuntimeException('Update without view accepted'); } catch (DomainException $e) { /* expected */ }
     try { $service->addNote($id, 'note', 'No view access', false); throw new RuntimeException('Note without view access accepted'); } catch (DomainException $e) { /* expected */ }
+    $timeline = new \Dayakesht\Services\ConsultationTimelineService();
+    try { $timeline->events($id); throw new RuntimeException('Timeline without view access accepted'); } catch (DomainException $e) { /* expected */ }
     $grant('consultations.view');
     $followups = new \Dayakesht\Services\ConsultationFollowupService();
     try { $followups->create($id, 'Follow up', '1403/01/01', $user); throw new RuntimeException('Unauthorized followup accepted'); } catch (DomainException $e) { /* expected */ }
@@ -104,8 +106,18 @@ try {
     $grant('consultations.view_internal_notes');
     $service->addNote($id, 'note', 'Private note', true);
     if (count($service->notes($id)) !== 2) throw new RuntimeException('Authorized notes missing');
+    $events = $timeline->events($id);
+    if (count(array_filter($events, fn($e) => $e['kind'] === 'note')) !== 2) throw new RuntimeException('Authorized timeline note events missing');
+    foreach ($events as $i => $event) {
+        if ($i > 0 && $events[$i - 1]['created_at'] < $event['created_at']) throw new RuntimeException('Timeline is not chronological');
+        if (str_contains(json_encode($event, JSON_UNESCAPED_UNICODE), 'Private note')) throw new RuntimeException('Timeline exposed note content');
+    }
+    $kinds = array_column($events, 'kind');
+    foreach (['status', 'followup_created', 'followup_finished', 'details_updated'] as $kind) if (!in_array($kind, $kinds, true)) throw new RuntimeException('Missing timeline event: ' . $kind);
     $db->execute('DELETE rp FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ? AND p.code = ?', [$role, 'consultations.view_internal_notes']);
     if (count($service->notes($id)) !== 1 || $service->notes($id)[0]['body'] !== 'Public recommendation') throw new RuntimeException('Internal note leaked');
+    $events = $timeline->events($id);
+    if (count(array_filter($events, fn($e) => $e['kind'] === 'note')) !== 1 || str_contains(json_encode($events, JSON_UNESCAPED_UNICODE), 'داخلی')) throw new RuntimeException('Internal note leaked in timeline');
     $service->assign($id, $user);
     $service->assign($id, $user);
     if ((int) $db->value('SELECT COUNT(*) FROM consultation_assignment_history WHERE consultation_id = ?', [$id]) !== 1) throw new RuntimeException('Assignment history duplicate');

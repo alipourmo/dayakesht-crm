@@ -95,7 +95,11 @@ try:
         closed = fixture['cases']['closed']
         case_path = f'/consultations/{case}'
         allowed = client()
-        csrf, _ = login(allowed, fixture['users']['allowed'], case_path)
+        csrf, initial_page = login(allowed, fixture['users']['allowed'], case_path)
+        assert fixture['internal_marker'].encode() not in initial_page and 'ثبت یادداشت (داخلی)'.encode() not in initial_page
+        internal = client()
+        _, internal_page = login(internal, fixture['users']['internal'], case_path)
+        assert fixture['internal_marker'].encode() in internal_page and 'ثبت یادداشت (داخلی)'.encode() in internal_page
         # A genuine 1x1 PNG, detected by finfo rather than the client MIME type.
         png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
         data, headers = multipart('', png, 'valid.png')
@@ -103,7 +107,7 @@ try:
         data, headers = multipart(csrf, png, 'valid.png')
         assert request(allowed, case_path + '/attachments', data, headers)[0] == 302
         status, body, _ = request(allowed, case_path)
-        assert status == 200
+        assert status == 200 and 'ثبت پیوست'.encode() in body
         match = re.search(rb'/attachments/(\d+)', body)
         assert match, 'uploaded file link missing'
         attachment = int(match.group(1))

@@ -4,6 +4,7 @@ namespace Dayakesht\Controllers;
 use Dayakesht\Services\ConsultationService;
 use Dayakesht\Services\ConsultationFollowupService;
 use Dayakesht\Services\ConsultationAttachmentService;
+use Dayakesht\Services\ConsultationTimelineService;
 use Dayakesht\Services\AttachmentUploadException;
 use InvalidArgumentException;
 
@@ -125,6 +126,7 @@ final class ConsultationController extends Controller
         $notes = (new ConsultationService())->notes($id);
         $followups = $this->db()->select('SELECT f.*, u.name assignee_name FROM consultation_followups f JOIN users u ON u.id = f.assigned_user_id WHERE f.consultation_id = ? ORDER BY f.id DESC', [$id]);
         $attachments = $this->db()->select('SELECT id, original_name, size, created_at FROM attachments WHERE entity_type = ? AND entity_id = ? ORDER BY id DESC', ['consultation', $id]);
-        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes, 'followups' => $followups, 'attachments' => $attachments]);
+        $timeline = (new ConsultationTimelineService())->events($id);
+        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes, 'followups' => $followups, 'attachments' => $attachments, 'timeline' => $timeline]);
     }
 }
