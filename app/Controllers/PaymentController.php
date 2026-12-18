@@ -51,33 +51,38 @@ final class PaymentController extends Controller
             return;
         }
         $type = ($_POST['type'] ?? 'receipt') === 'payment' ? 'payment' : 'receipt';
-        $key = $this->claimRequest('payments.store');
-        if ($key === false) $this->fail('این درخواست قبلاً ثبت شده است؛ از ثبت تراکنش تکراری جلوگیری شد.', 'payments');
         try {
-            $service = new PaymentService();
-            $data = [
-                'party_id' => (int) ($_POST['party_id'] ?? 0),
-                'amount' => to_rial($_POST['amount'] ?? 0),
-                'method' => $_POST['method'] ?? 'bank_transfer',
-                'payment_date' => $this->dateTime($_POST['payment_date'] ?? ''),
-                'tracking_number' => $_POST['tracking_number'] ?? null,
-                'notes' => $_POST['notes'] ?? null,
-            ];
-            if ($type === 'receipt') {
-                $allocations = [];
-                foreach ($_POST['allocations'] ?? [] as $invoiceId => $amount) {
-                    if (to_rial($amount) > 0) $allocations[(int) $invoiceId] = to_rial($amount);
+            // Claim, draft, posting, reference and audit form one transaction.
+            // Nested service transactions participate in this outer transaction.
+            $id = $this->db()->transaction(function () use ($type): int {
+                $key = $this->claimRequest('payments.store');
+                if ($key === false) throw new \RuntimeException('این درخواست قبلاً ثبت شده است؛ از ثبت تراکنش تکراری جلوگیری شد.');
+                $service = new PaymentService();
+                $data = [
+                    'party_id' => (int) ($_POST['party_id'] ?? 0),
+                    'amount' => to_rial($_POST['amount'] ?? 0),
+                    'method' => $_POST['method'] ?? 'bank_transfer',
+                    'payment_date' => $this->dateTime($_POST['payment_date'] ?? ''),
+                    'tracking_number' => $_POST['tracking_number'] ?? null,
+                    'notes' => $_POST['notes'] ?? null,
+                ];
+                if ($type === 'receipt') {
+                    $allocations = [];
+                    foreach ($_POST['allocations'] ?? [] as $invoiceId => $amount) {
+                        if (to_rial($amount) > 0) $allocations[(int) $invoiceId] = to_rial($amount);
+                    }
+                    $id = $service->createReceipt($data, $allocations);
+                } else {
+                    $id = $service->createPayment($data);
                 }
-                $id = $service->createReceipt($data, $allocations);
-            } else {
-                $id = $service->createPayment($data);
-            }
-            $cheque = $_POST['cheque'] ?? [];
-            if (!empty($cheque['issue_date'])) $cheque['issue_date'] = Jalali::parse($cheque['issue_date']);
-            if (!empty($cheque['due_date'])) $cheque['due_date'] = Jalali::parse($cheque['due_date']);
-            $service->post($id, $cheque);
-            $this->db()->update('idempotency_keys', ['response_reference' => (string) $id], 'user_id=? AND request_key=? AND route=?', [Auth::id(), $key, 'payments.store']);
-            (new AuditService())->log('post', $type === 'receipt' ? 'receipt' : 'payment', $id, null, ['amount' => $data['amount'], 'method' => $data['method']], $type === 'receipt' ? 'ثبت و قطعی‌سازی دریافت' : 'ثبت و قطعی‌سازی پرداخت');
+                $cheque = $_POST['cheque'] ?? [];
+                if (!empty($cheque['issue_date'])) $cheque['issue_date'] = Jalali::parse($cheque['issue_date']);
+                if (!empty($cheque['due_date'])) $cheque['due_date'] = Jalali::parse($cheque['due_date']);
+                $service->post($id, $cheque);
+                $this->db()->update('idempotency_keys', ['response_reference' => (string) $id], 'user_id=? AND request_key=? AND route=?', [Auth::id(), $key, 'payments.store']);
+                (new AuditService())->log('post', $type === 'receipt' ? 'receipt' : 'payment', $id, null, ['amount' => $data['amount'], 'method' => $data['method']], $type === 'receipt' ? 'ثبت و قطعی‌سازی دریافت' : 'ثبت و قطعی‌سازی پرداخت');
+                return $id;
+            });
             $this->success('تراکنش با موفقیت ثبت و در دفتر حساب قطعی شد.', 'payments/' . $id);
         } catch (Throwable $e) {
             $this->fail($e->getMessage(), 'payments/create?type=' . $type . '&party_id=' . (int) ($_POST['party_id'] ?? 0));
@@ -120,8 +125,9 @@ final class PaymentController extends Controller
         try {
             $this->db()->insert('idempotency_keys', ['user_id' => Auth::id(), 'request_key' => $key, 'route' => $route, 'created_at' => now()]);
             return $key;
-        } catch (Throwable) {
-            return false;
+        } catch (\PDOException $e) {
+            if (($e->errorInfo[1] ?? null) === 1062) return false;
+            throw $e;
         }
     }
 }

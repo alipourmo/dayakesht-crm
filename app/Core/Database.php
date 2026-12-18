@@ -87,7 +87,10 @@ final class Database
             $this->pdo->commit();
             return $result;
         } catch (\Throwable $e) {
-            $this->pdo->rollBack();
+            // InnoDB may already have rolled back the entire transaction after
+            // a deadlock. Do not replace the original failure with a second
+            // "no active transaction" exception.
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
             throw $e;
         }
     }

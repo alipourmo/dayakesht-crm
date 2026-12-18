@@ -429,6 +429,21 @@ try:
         key_match = re.search(rb'name="request_key" value="([a-f0-9]+)"', payment_page)
         assert key_match, 'Payment idempotency key missing'
         payment_fields = {'_token': finance_csrf, 'request_key': key_match.group(1).decode(), 'party_id': fixture['party'], 'type': 'receipt', 'amount': '100.05', 'method': 'cash', 'payment_date': '1404/10/11', 'tracking_number': 'precision-http-' + precise_id, f'allocations[{precise_id}]': '100.05'}
+        atomic_args = ['php', 'tests/integration/http_payment_atomic_state.php', str(fixture['party']), str(fixture['user_ids']['finance']), payment_fields['request_key']]
+        initial_state = json.loads(subprocess.check_output(atomic_args))
+        over_due = payment_fields.copy()
+        over_due['amount'] = over_due[f'allocations[{precise_id}]'] = '111148838803504'
+        status, _, headers = request(finance, '/payments', urllib.parse.urlencode(over_due).encode())
+        assert status == 302 and '/payments/create?' in headers.get('Location', '')
+        assert 'تخصیص بیشتر از مانده'.encode() in request(finance, payment_form_path)[1]
+        assert json.loads(subprocess.check_output(atomic_args)) == initial_state, 'Failed post retained a draft, sequence or key'
+        invalid_cheque = payment_fields.copy()
+        invalid_cheque.update({'method': 'cheque', 'cheque[number]': 'x' * 100})
+        status, _, headers = request(finance, '/payments', urllib.parse.urlencode(invalid_cheque).encode())
+        assert status == 302 and '/payments/create?' in headers.get('Location', '')
+        assert json.loads(subprocess.check_output(atomic_args)) == initial_state, 'Failed cheque retained a partial ledger or key'
+        # Reusing the same key after rollback is safe; after success it remains
+        # claimed and a repeated submission must not create another receipt.
         status, _, headers = request(finance, '/payments', urllib.parse.urlencode(payment_fields).encode())
         payment_match = re.search(r'/payments/(\d+)$', headers.get('Location', ''))
         assert status == 302 and payment_match, 'Receipt not created'
