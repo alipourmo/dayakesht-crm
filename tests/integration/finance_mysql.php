@@ -111,6 +111,25 @@ try {
     $check($db->value('SELECT status FROM commission_calculations WHERE invoice_id = ?', [$partnerInvoice]) === 'reversed', 'invoice cancellation reverses commission');
     $check($ledger->partyBalance($party, '1201') === 0, 'partner invoice cancellation reverses receivable');
 
+    // Large collection and credit ratios: expected values use integer rational arithmetic.
+    // Accrual itself still uses the existing floating-point formula and remains a release gate.
+    $largeParty = $db->insert('parties', ['name' => 'Large ratio finance test', 'created_at' => now()]);
+    $largePartnerInvoice = $invoices->createDraft([
+        'party_id' => $largeParty, 'channel' => 'partner', 'partner_id' => $partner,
+        'issue_date' => '2026-01-07', 'due_date' => null,
+    ], [['title' => 'large ratio fixture', 'quantity' => '1', 'unit_price' => 9007199254740993, 'cost_price' => 0]]);
+    $invoices->issue($largePartnerInvoice);
+    $largeCalc = fn() => $db->one('SELECT * FROM commission_calculations WHERE invoice_id = ?', [$largePartnerInvoice]);
+    $check((int) $largeCalc()['accrued_amount'] === 900719925474099, 'large test accrual matches expected fixture');
+    $largePayment = $payments->createReceipt(['party_id' => $largeParty, 'amount' => 3309307848026601, 'method' => 'cash', 'payment_date' => '2026-01-07 12:00:00'], [$largePartnerInvoice => 3309307848026601]);
+    $payments->post($largePayment);
+    $check((int) $largeCalc()['eligible_amount'] === 330930784802659, 'large collection eligibility floors exact ratio');
+    $payments->void($largePayment, 'large ratio reversal');
+    $check((int) $largeCalc()['eligible_amount'] === 0, 'large receipt reversal resets eligibility');
+    $invoices->creditNote($largePartnerInvoice, 7514428530583057, 'large ratio correction');
+    $check((int) $largeCalc()['adjusted_amount'] === -751442853058305, 'large credit commission adjustment rounds exact ratio');
+    $check((int) $db->value('SELECT amount FROM commission_adjustments WHERE calculation_id = ?', [$largeCalc()['id']]) === 751442853058305, 'large credit adjustment records exact amount');
+
     $creditInvoice = $invoices->createDraft([
         'party_id' => $party, 'channel' => 'direct', 'partner_id' => null,
         'issue_date' => '2026-01-07', 'due_date' => null,

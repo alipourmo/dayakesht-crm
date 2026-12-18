@@ -95,8 +95,11 @@ final class CommissionService
         } else {
             $invoice = $db->one('SELECT grand_total FROM invoices WHERE id = ?', [$invoiceId]);
             $allocated = (int) $db->value('SELECT COALESCE(SUM(CASE WHEN p.method <> "cheque" THEN pa.amount WHEN EXISTS (SELECT 1 FROM checks c WHERE c.payment_id = p.id AND c.status = "cleared") THEN pa.amount ELSE 0 END),0) FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE pa.invoice_id = ? AND p.status = "posted"', [$invoiceId]);
-            $ratio = min(1, $allocated / max(1, (int) $invoice['grand_total']));
-            $eligible = (int) floor((int) $calc['accrued_amount'] * $ratio) + (int) $calc['adjusted_amount'];
+            $denominator = max(1, (int) $invoice['grand_total']);
+            // Preserve the existing capped collection ratio and floor policy,
+            // without an intermediate float or an overflowing integer product.
+            $collected = min($denominator, max(0, $allocated));
+            $eligible = ExactRialMath::proportion((int) $calc['accrued_amount'], $collected, $denominator, 'floor') + (int) $calc['adjusted_amount'];
         }
         $eligible = max(0, $eligible);
         $status = $eligible > (int) $calc['paid_amount'] ? 'eligible' : ($eligible > 0 ? 'paid' : 'calculated');
@@ -111,7 +114,10 @@ final class CommissionService
             return;
         }
         $invoice = $db->one('SELECT grand_total, number FROM invoices WHERE id = ?', [$invoiceId]);
-        $amount = min((int) $calc['accrued_amount'] + (int) $calc['adjusted_amount'], (int) round((int) $calc['accrued_amount'] * $creditAmount / max(1, (int) $invoice['grand_total'])));
+        $amount = min(
+            (int) $calc['accrued_amount'] + (int) $calc['adjusted_amount'],
+            ExactRialMath::proportion((int) $calc['accrued_amount'], $creditAmount, max(1, (int) $invoice['grand_total']), 'half_up')
+        );
         if ($amount <= 0) {
             return;
         }
