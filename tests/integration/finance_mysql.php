@@ -44,6 +44,39 @@ try {
     $check($ledger->partyBalance($party, '1201') === 100000, 'void reverses receipt journal');
     $invoices->cancel($id, 'isolated test cancellation');
     $check($ledger->partyBalance($party, '1201') === 0, 'invoice cancellation reverses receivable');
+
+    // Collection-based commission: a cheque does not count until it clears.
+    $partner = $db->insert('parties', ['name' => 'Isolated partner test', 'created_at' => now()]);
+    $db->insert('party_roles', ['party_id' => $partner, 'role_code' => 'sales_partner', 'created_at' => now()]);
+    $db->insert('commission_rules', [
+        'name' => 'CI 10 percent', 'partner_id' => $partner, 'channel' => 'partner',
+        'calculation_type' => 'percent_sales', 'rate' => '10.0000', 'starts_on' => '2025-01-01', 'created_at' => now(),
+    ]);
+    $partnerInvoice = $invoices->createDraft([
+        'party_id' => $party, 'channel' => 'partner', 'partner_id' => $partner,
+        'issue_date' => '2026-01-03', 'due_date' => null,
+    ], [['title' => 'test service', 'quantity' => 1, 'unit_price' => 100000, 'cost_price' => 0]]);
+    $invoices->issue($partnerInvoice);
+    $commission = fn() => $db->one('SELECT accrued_amount, eligible_amount FROM commission_calculations WHERE invoice_id = ?', [$partnerInvoice]);
+    $calc = $commission();
+    $check($calc !== null && (int) $calc['accrued_amount'] === 10000 && (int) $calc['eligible_amount'] === 0, 'commission accrued but not eligible at issue');
+    $chequePayment = $payments->createReceipt([
+        'party_id' => $party, 'amount' => 40000, 'method' => 'cheque', 'payment_date' => '2026-01-04 12:00:00',
+    ], [$partnerInvoice => 40000]);
+    $payments->post($chequePayment, ['number' => 'CI-CHEQUE-' . bin2hex(random_bytes(4))]);
+    $check((int) $commission()['eligible_amount'] === 0, 'registered cheque is not collected commission');
+    $checkId = (int) $db->value('SELECT id FROM checks WHERE payment_id = ?', [$chequePayment]);
+    $check($checkId > 0, 'cheque created for receipt');
+    $cheques = new \Dayakesht\Services\CheckService();
+    $cheques->transition($checkId, 'cleared', ['event_date' => '2026-01-05 12:00:00']);
+    $check((int) $commission()['eligible_amount'] === 4000, 'cleared cheque makes proportional commission eligible');
+    $cheques->transition($checkId, 'bounced', ['event_date' => '2026-01-06 12:00:00']);
+    $check((int) $commission()['eligible_amount'] === 0, 'bounced cheque reverses commission eligibility');
+    $check($invoices->amounts($partnerInvoice)['due'] === 100000, 'bounced cheque restores receivable');
+    $check($ledger->partyBalance($party, '1201') === 100000, 'bounced cheque reverses related journal');
+    $invoices->cancel($partnerInvoice, 'isolated test cancellation');
+    $check($db->value('SELECT status FROM commission_calculations WHERE invoice_id = ?', [$partnerInvoice]) === 'reversed', 'invoice cancellation reverses commission');
+    $check($ledger->partyBalance($party, '1201') === 0, 'partner invoice cancellation reverses receivable');
     $unbalanced = (int) $db->value('SELECT COUNT(*) FROM (SELECT journal_entry_id FROM journal_lines GROUP BY journal_entry_id HAVING SUM(debit) <> SUM(credit)) AS unbalanced');
     $check($unbalanced === 0, 'all journal entries balanced');
     echo "$checks checks passed; rolling back fixtures.\n";
