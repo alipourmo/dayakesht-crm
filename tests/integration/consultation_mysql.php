@@ -95,6 +95,7 @@ try {
     $db->execute('DELETE rp FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ? AND p.code = ?', [$role, 'lab_requests.view']);
     if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'lab_request')) !== 0) throw new RuntimeException('Laboratory timeline event leaked');
     try { $labService->listForCase($id); throw new RuntimeException('Revoked lab access retained'); } catch (DomainException $e) { /* expected */ }
+    try { $labService->search(); throw new RuntimeException('Lab index without permission accepted'); } catch (DomainException $e) { /* expected */ }
     $grant('lab_requests.view');
     $deliveryService = new \Dayakesht\Services\LaboratoryDeliveryService();
     try { $deliveryService->listForCase($id); throw new RuntimeException('Delivery visible without permission'); } catch (DomainException $e) { /* expected */ }
@@ -168,6 +169,13 @@ try {
     try { $reviews->listForCase($id); throw new RuntimeException('Revoked review access retained'); } catch (DomainException $e) { /* expected */ }
     try { $resultService->listForCase($id); throw new RuntimeException('Revoked result access retained'); } catch (DomainException $e) { /* expected */ }
     $grant('lab_results.view');
+    for ($i = 0; $i < 26; $i++) {
+        $db->insert('laboratory_requests', ['code' => 'LABSEARCH-' . $tag . '-' . $i, 'sample_id' => $sampleId, 'laboratory_party_id' => $lab, 'requested_tests' => 'Index secret', 'requested_on' => '2024-03-20', 'created_at' => now()]);
+    }
+    $labPageOne = $labService->search('LABSEARCH-' . $tag, 1);
+    $labPageTwo = $labService->search('LABSEARCH-' . $tag, 2);
+    if ($labPageOne['total'] !== 26 || $labPageOne['pages'] !== 2 || count($labPageOne['rows']) !== 25 || count($labPageTwo['rows']) !== 1 || $labService->search('LABSEARCH-' . $tag, 999)['page'] !== 2) throw new RuntimeException('Lab index pagination failed');
+    if ($labService->search('LABSEARCH-' . $tag . '%')['total'] !== 0 || str_contains(json_encode($labPageOne, JSON_UNESCAPED_UNICODE), 'Index secret')) throw new RuntimeException('Lab index wildcard or data leak');
     for ($i = 0; $i < 26; $i++) {
         $db->insert('consultations', ['code' => 'SEARCH-' . $tag . '-' . $i, 'party_id' => $party, 'title' => 'Paged test', 'request_type' => 'other', 'source' => 'phone', 'description' => 'test', 'status' => 'new', 'priority' => 'normal', 'created_at' => now()]);
     }

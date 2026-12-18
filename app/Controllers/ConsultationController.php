@@ -26,6 +26,19 @@ final class ConsultationController extends Controller
         $this->view('consultations/index', ['title' => 'پرونده‌های مشاوره', 'result' => $result, 'cases' => $result['rows']]);
     }
 
+    public function laboratoryRequests(): void
+    {
+        if (!\Dayakesht\Core\Auth::can('samples.view') || !\Dayakesht\Core\Auth::can('lab_requests.view')) {
+            http_response_code(403);
+            $this->view('errors/403', ['title' => 'عدم دسترسی']);
+            return;
+        }
+        $search = is_string($_GET['q'] ?? null) ? $_GET['q'] : '';
+        $page = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 1000000]]) ?: 1;
+        $result = (new LaboratoryRequestService())->search($search, $page);
+        $this->view('consultations/laboratory_requests', ['title' => 'درخواست‌های آزمایش', 'result' => $result]);
+    }
+
     public function create(): void
     {
         $this->view('consultations/create', [

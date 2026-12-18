@@ -119,6 +119,13 @@ try:
         result_form = urllib.parse.urlencode({'_token': sample_csrf, 'laboratory_request_id': request_match.group(1).decode(), 'entry_type': 'result', 'reported_on': '1403/01/01', 'result_text': 'RESULT-HTTP-PRIVATE-MARKER'}).encode()
         lab_only = client()
         lab_only_csrf, _ = login(lab_only, fixture['users']['lab_only'], case_path)
+        lab_code = re.search(rb'<option value="\d+">(LAB-[A-F0-9]+)', lab_page).group(1).decode()
+        lab_index = '/consultations/laboratory-requests?' + urllib.parse.urlencode({'q': lab_code})
+        assert request(allowed, lab_index)[0] == 403
+        status, lab_index_page, _ = request(lab_only, lab_index)
+        assert status == 200 and lab_code.encode() in lab_index_page and b'LAB-HTTP-MARKER' not in lab_index_page
+        wildcard_index = '/consultations/laboratory-requests?' + urllib.parse.urlencode({'q': lab_code + '%'})
+        assert lab_code.encode() not in request(lab_only, wildcard_index)[1].split(b'<tbody>', 1)[1]
         delivery_fields = {'_token': sample_csrf, 'laboratory_request_id': request_match.group(1).decode(), 'delivered_on': '1403/01/01', 'recipient_name': 'DELIVERY-HTTP-MARKER'}
         delivery_form = urllib.parse.urlencode(delivery_fields).encode()
         assert request(lab_only, case_path + '/lab-deliveries', delivery_form)[0] == 403

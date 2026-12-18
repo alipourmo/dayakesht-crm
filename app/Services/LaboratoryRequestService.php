@@ -23,6 +23,26 @@ final class LaboratoryRequestService
         return App::db()->select('SELECT r.*, s.code sample_code, p.display_name laboratory_name FROM laboratory_requests r JOIN consultation_samples s ON s.id = r.sample_id JOIN parties p ON p.id = r.laboratory_party_id WHERE s.consultation_id = ? ORDER BY r.id DESC', [$caseId]);
     }
 
+    /** Paginated index deliberately excludes result, delivery and review data. */
+    public function search(string $search = '', int $page = 1): array
+    {
+        $this->authorize();
+        $search = mb_substr(trim($search), 0, 100);
+        $params = []; $where = '';
+        if ($search !== '') {
+            $needle = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search) . '%';
+            $where = " WHERE (r.code LIKE ? ESCAPE '!' OR s.code LIKE ? ESCAPE '!' OR c.code LIKE ? ESCAPE '!' OR p.display_name LIKE ? ESCAPE '!')";
+            $params = [$needle, $needle, $needle, $needle];
+        }
+        $from = ' FROM laboratory_requests r JOIN consultation_samples s ON s.id = r.sample_id JOIN consultations c ON c.id = s.consultation_id JOIN parties p ON p.id = r.laboratory_party_id';
+        $db = App::db();
+        $total = (int) $db->value('SELECT COUNT(*)' . $from . $where, $params);
+        $perPage = 25; $pages = max(1, (int) ceil($total / $perPage));
+        $page = min(max(1, $page), $pages);
+        $rows = $db->select('SELECT r.id, r.code, r.requested_on, s.code sample_code, c.id case_id, c.code case_code, p.display_name laboratory_name' . $from . $where . ' ORDER BY r.id DESC LIMIT ' . $perPage . ' OFFSET ' . (($page - 1) * $perPage), $params);
+        return ['rows' => $rows, 'total' => $total, 'page' => $page, 'pages' => $pages, 'search' => $search];
+    }
+
     public function create(int $caseId, mixed $sampleId, mixed $laboratoryId, string $requestedTests, string $jalaliDate): int
     {
         $this->authorize(true);
