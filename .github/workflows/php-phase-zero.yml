@@ -80,3 +80,13 @@ jobs:
             printf '::error::%s\n' "$(printf '%s' "$output" | tail -c 1600 | tr '\n\r' '  ')"
           fi
           exit "$result"
+      - name: Test backup and restore on disposable MySQL
+        run: |
+          set +e
+          output=$(php tests/integration/backup_mysql.php 2>&1)
+          result=$?
+          printf '%s\n' "$output"
+          if [ "$result" -ne 0 ]; then
+            printf '::error::%s\n' "$(printf '%s' "$output" | tail -c 1600 | tr '\n\r' '  ')"
+          fi
+          exit "$result"
