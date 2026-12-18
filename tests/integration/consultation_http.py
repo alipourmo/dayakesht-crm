@@ -251,6 +251,11 @@ try:
         assert request(finance, invoice_path + '/issue', issue_form)[0] == 302
         subprocess.run(['php', 'tests/integration/http_invoice_verify.php', str(fixture['invoice']), 'issued'], check=True)
         precise_fields = {'_token': finance_csrf, 'party_id': fixture['party'], 'channel': 'direct', 'partner_id': '', 'issue_date': '1404/10/11', 'due_date': '', 'discount_total': '0', 'shipping_cost': '0', 'other_cost': '0', 'items[0][variant_id]': '', 'items[0][title]': 'HTTP precise amount', 'items[0][quantity]': '0.1234', 'items[0][unit_price]': '900719925474099.3', 'items[0][discount]': '0'}
+        invalid_create = precise_fields.copy()
+        invalid_create['items[0][discount]'] = ',,,'
+        status, _, invalid_headers = request(finance, '/invoices', urllib.parse.urlencode(invalid_create).encode())
+        assert status == 302 and invalid_headers.get('Location', '').endswith('/invoices/create')
+        assert 'معتبر نیست'.encode() in request(finance, '/invoices/create')[1]
         status, _, headers = request(finance, '/invoices', urllib.parse.urlencode(precise_fields).encode())
         match = re.search(r'/invoices/(\d+)$', headers.get('Location', ''))
         assert status == 302 and match, 'Precise invoice was not created'
@@ -263,6 +268,23 @@ try:
         assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(overflow_fields).encode())[0] == 302
         status, error_page, _ = request(finance, f'/invoices/{precise_id}/edit')
         assert status == 200 and 'مبلغ از محدوده'.encode() in error_page
+        subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
+        for field in ('discount_total', 'shipping_cost', 'other_cost', 'items[0][unit_price]', 'items[0][discount]'):
+            invalid_fields = precise_fields.copy()
+            invalid_fields[field] = 'invalid money'
+            assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(invalid_fields).encode())[0] == 302
+            status, error_page, _ = request(finance, f'/invoices/{precise_id}/edit')
+            assert status == 200 and 'معتبر نیست'.encode() in error_page and 'اطلاعات را دوباره وارد'.encode() in error_page
+            subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
+        invalid_fields = precise_fields.copy()
+        del invalid_fields['shipping_cost']
+        invalid_fields['shipping_cost[]'] = '1'
+        assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(invalid_fields).encode())[0] == 302
+        assert 'معتبر نیست'.encode() in request(finance, f'/invoices/{precise_id}/edit')[1]
+        subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
+        persian_fields = precise_fields.copy()
+        persian_fields['items[0][unit_price]'] = '۹۰۰٬۷۱۹٬۹۲۵٬۴۷۴٬۰۹۹.۳'
+        assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(persian_fields).encode())[0] == 302
         subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
         assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(precise_fields).encode())[0] == 302
         assert request(finance, f'/invoices/{precise_id}/issue', issue_form)[0] == 302
