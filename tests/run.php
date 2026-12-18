@@ -84,6 +84,27 @@ test('Invoice totals and historical cost snapshots', function () {
     assertSameValue(505000, $result['grand']);
 });
 
+test('Invoice line calculations use exact decimal quantities and reject overflow', function () {
+    $service = new InvoiceService();
+    $calc = $service->calculate([['quantity' => '۰.۱۲۳۴', 'unit_price' => 9007199254740993, 'cost_price' => 10000]]);
+    assertSameValue(1111488388035039, $calc['grand']);
+    assertSameValue(1234, $calc['costTotal']);
+    $tie = $service->calculate([['quantity' => '0.0001', 'unit_price' => 5000, 'cost_price' => 5000]]);
+    assertSameValue(1, $tie['grand']); assertSameValue(1, $tie['costTotal']);
+    foreach (['1.00001', '1e2', '0.0000', '-1'] as $invalid) {
+        $thrown = false; try { $service->calculate([['quantity' => $invalid, 'unit_price' => 100]]); } catch (InvalidArgumentException) { $thrown = true; }
+        assertTrueValue($thrown, 'invalid invoice quantity accepted');
+    }
+    foreach ([
+        fn() => $service->calculate([['quantity' => '2', 'unit_price' => PHP_INT_MAX]]),
+        fn() => $service->calculate([['quantity' => '1', 'unit_price' => PHP_INT_MAX], ['quantity' => '1', 'unit_price' => 1]]),
+        fn() => $service->calculate([['quantity' => '1', 'unit_price' => PHP_INT_MAX]], 0, 1),
+    ] as $overflow) {
+        $thrown = false; try { $overflow(); } catch (OverflowException) { $thrown = true; }
+        assertTrueValue($thrown, 'invoice overflow accepted');
+    }
+});
+
 test('Invoice rejects invalid discount and zero total', function () {
     $service = new InvoiceService();
     $thrown = false;

@@ -17,18 +17,24 @@ final class InvoiceService
         $subtotal = 0;
         $costTotal = 0;
         foreach ($items as &$item) {
-            $quantity = (float) $item['quantity'];
-            if ($quantity <= 0) {
+            $quantity = en_number((string) ($item['quantity'] ?? ''));
+            if ($quantity === '' || !preg_match('/[1-9]/', $quantity)) {
                 throw new InvalidArgumentException('تعداد اقلام فاکتور باید بیشتر از صفر باشد.');
             }
-            $gross = (int) round($quantity * (int) $item['unit_price']);
+            $unitPrice = (int) $item['unit_price'];
+            $costPrice = (int) ($item['cost_price'] ?? 0);
+            if ($unitPrice < 0 || $costPrice < 0) throw new InvalidArgumentException('مبلغ ردیف نمی‌تواند منفی باشد.');
+            // Quantities remain decimal strings, matching DECIMAL(18,4); the
+            // legacy positive-value rounding rule was PHP's half-up per line.
+            $gross = ExactRialMath::quantityTimesRials($quantity, $unitPrice, 'half_up');
             $discount = (int) ($item['discount'] ?? 0);
             if ($discount < 0 || $discount > $gross) {
                 throw new InvalidArgumentException('تخفیف ردیف فاکتور نامعتبر است.');
             }
+            $item['quantity'] = $quantity;
             $item['line_total'] = $gross - $discount;
-            $subtotal += $item['line_total'];
-            $costTotal += (int) round($quantity * (int) ($item['cost_price'] ?? 0));
+            $subtotal = ExactRialMath::addRials($subtotal, $item['line_total']);
+            $costTotal = ExactRialMath::addRials($costTotal, ExactRialMath::quantityTimesRials($quantity, $costPrice, 'half_up'));
         }
         unset($item);
         if ($invoiceDiscount < 0 || $invoiceDiscount > $subtotal) {
@@ -37,7 +43,7 @@ final class InvoiceService
         if ($shipping < 0 || $other < 0) {
             throw new InvalidArgumentException('هزینه فاکتور نمی‌تواند منفی باشد.');
         }
-        $grand = $subtotal - $invoiceDiscount + $shipping + $other;
+        $grand = ExactRialMath::addRials(ExactRialMath::addRials($subtotal - $invoiceDiscount, $shipping), $other);
         if ($grand <= 0) {
             throw new InvalidArgumentException('مبلغ نهایی فاکتور باید بیشتر از صفر باشد.');
         }
@@ -110,6 +116,12 @@ final class InvoiceService
             }
             unset($item);
             $calc = $this->calculate($items, (int) $invoice['discount_total'], (int) $invoice['shipping_cost'], (int) $invoice['other_cost']);
+            // Old drafts may have been calculated with floating-point rounding or
+            // a quantity later rounded by the database. Never silently issue a
+            // different sales amount; require an explicit review and resave.
+            if ($calc['subtotal'] !== (int) $invoice['subtotal'] || $calc['grand'] !== (int) $invoice['grand_total']) {
+                throw new RuntimeException('جمع پیش‌نویس با محاسبه دقیق متفاوت است؛ پیش‌نویس را بازبینی و دوباره ذخیره کنید.');
+            }
             $db->execute('DELETE FROM invoice_items WHERE invoice_id = ?', [$invoiceId]);
             $this->replaceItems($invoiceId, $calc['items']);
             $number = (new SequenceService())->next('invoice', $issueDate);
@@ -251,7 +263,7 @@ final class InvoiceService
                     throw new InvalidArgumentException('بسته‌بندی محصول معتبر نیست.');
                 }
             }
-            $quantity = (float) en_number((string) ($item['quantity'] ?? 0));
+            $quantity = en_number((string) ($item['quantity'] ?? ''));
             $unitPrice = array_key_exists('unit_price', $item) && $item['unit_price'] !== '' ? (int) $item['unit_price'] : ($variant ? $this->effectivePrice((int) $variant['id'], $partyId, $date) : 0);
             $prepared[] = [
                 'variant_id' => $variant['id'] ?? null,

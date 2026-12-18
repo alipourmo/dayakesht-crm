@@ -45,6 +45,25 @@ try {
     $invoices->cancel($id, 'isolated test cancellation');
     $check($ledger->partyBalance($party, '1201') === 0, 'invoice cancellation reverses receivable');
 
+    // Large synthetic values remain exact, and a pre-existing draft mismatch is never silently issued.
+    $preciseData = ['party_id' => $party, 'channel' => 'direct', 'partner_id' => null, 'issue_date' => '2026-01-02', 'due_date' => null];
+    $preciseItems = [['title' => 'precision fixture', 'quantity' => '0.1234', 'unit_price' => 9007199254740993, 'cost_price' => 10000]];
+    $preciseId = $invoices->createDraft($preciseData, $preciseItems);
+    $check((int) $db->value('SELECT grand_total FROM invoices WHERE id = ?', [$preciseId]) === 1111488388035039, 'large fractional draft calculated exactly');
+    $db->update('invoices', ['subtotal' => 1111488388035038, 'grand_total' => 1111488388035038], 'id = ?', [$preciseId]);
+    $rejected = false;
+    try { $invoices->issue($preciseId); } catch (RuntimeException $e) { $rejected = true; }
+    $check($rejected && $db->value('SELECT status FROM invoices WHERE id = ?', [$preciseId]) === 'draft' && (int) $db->value('SELECT COUNT(*) FROM journal_entries WHERE source_type = ? AND source_id = ?', ['invoice', $preciseId]) === 0, 'legacy draft discrepancy blocks posting without ledger changes');
+    $invoices->updateDraft($preciseId, $preciseData, $preciseItems);
+    $invoices->issue($preciseId);
+    $check($ledger->partyBalance($party, '1201') === 1111488388035039, 'reviewed precision invoice posts exact receivable');
+    $precisePayment = $payments->createReceipt(['party_id' => $party, 'amount' => 40000, 'method' => 'cash', 'payment_date' => '2026-01-02 12:00:00', 'tracking_number' => 'precision-' . bin2hex(random_bytes(8))], [$preciseId => 40000]);
+    $payments->post($precisePayment);
+    $check($invoices->amounts($preciseId)['due'] === 1111488387995039, 'receipt allocation preserves precise invoice balance');
+    $payments->void($precisePayment, 'precision fixture reversal');
+    $invoices->cancel($preciseId, 'precision fixture cancellation');
+    $check($ledger->partyBalance($party, '1201') === 0, 'precision invoice and receipt reverse without remainder');
+
     // Collection-based commission: a cheque does not count until it clears.
     $partner = $db->insert('parties', ['name' => 'Isolated partner test', 'created_at' => now()]);
     $db->insert('party_roles', ['party_id' => $partner, 'role_code' => 'sales_partner', 'created_at' => now()]);
