@@ -39,6 +39,38 @@ final class NotificationService
         return $created;
     }
 
+    /** One panel reminder per eligible overdue/open follow-up per local calendar day. */
+    public function generateConsultationFollowupReminders(): int
+    {
+        $db = App::db();
+        $date = today();
+        $candidates = $db->select("SELECT f.id, f.consultation_id FROM consultation_followups f JOIN consultations c ON c.id = f.consultation_id WHERE f.status = 'open' AND f.due_on <= ? AND c.status NOT IN ('resolved','closed','cancelled') ORDER BY f.id", [$date]);
+        $created = 0;
+        foreach ($candidates as $candidate) {
+            $created += $db->transaction(function () use ($db, $candidate, $date): int {
+                // Follow the same case-then-follow-up lock order as finish().
+                $case = $db->one('SELECT code, status FROM consultations WHERE id = ? FOR UPDATE', [$candidate['consultation_id']]);
+                if (!$case || in_array($case['status'], ['resolved', 'closed', 'cancelled'], true)) return 0;
+                $followup = $db->one('SELECT status, due_on, assigned_user_id FROM consultation_followups WHERE id = ? AND consultation_id = ? FOR UPDATE', [$candidate['id'], $candidate['consultation_id']]);
+                if (!$followup || $followup['status'] !== 'open' || $followup['due_on'] > $date) return 0;
+                $user = (int) $followup['assigned_user_id'];
+                $eligible = $db->value("SELECT u.id FROM users u WHERE u.id = ? AND u.is_active = 1 AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id WHERE ur.user_id = u.id AND p.code IN ('*','consultations.view')) AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id WHERE ur.user_id = u.id AND p.code IN ('*','notifications.view'))", [$user]);
+                if (!$eligible) return 0;
+                $eventKey = 'consultation-followup-due:' . $candidate['id'] . ':' . $date;
+                if ($db->value('SELECT id FROM notifications WHERE event_key = ?', [$eventKey])) return 0;
+                $notification = $db->insert('notifications', [
+                    'type' => 'consultation_followup_due', 'title' => 'یادآوری پیگیری مشاوره',
+                    'body' => 'پیگیری پرونده ' . $case['code'] . ' سررسید شده است.', 'entity_type' => 'consultation',
+                    'entity_id' => $candidate['consultation_id'], 'event_key' => $eventKey, 'created_at' => now(),
+                ]);
+                $db->insert('notification_recipients', ['notification_id' => $notification, 'user_id' => $user]);
+                $db->insert('notification_logs', ['notification_id' => $notification, 'channel' => 'panel', 'status' => 'created', 'created_at' => now()]);
+                return 1;
+            });
+        }
+        return $created;
+    }
+
     public function unreadForUser(int $userId, int $limit = 10): array
     {
         return App::db()->select('SELECT n.*, nr.read_at FROM notification_recipients nr JOIN notifications n ON n.id=nr.notification_id WHERE nr.user_id=? AND nr.read_at IS NULL ORDER BY n.id DESC LIMIT ' . (int) $limit, [$userId]);

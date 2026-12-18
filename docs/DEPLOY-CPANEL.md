@@ -125,7 +125,7 @@ php database/migrate.php --admin-name='مدیر سامانه' --admin-username='
 
 ## Step 8 — Cron jobs (certificates, reminders, nightly backups)
 
-Required for cheque reminders and nightly backups.
+Required for cheque reminders, consultation follow-up reminders and nightly backups. Follow-up reminders are internal only, at most once per eligible open follow-up per local calendar day after its due date; they require the responsible user to be active and retain consultation and notification viewing permissions. Monitor cron logs and test on staging before enabling production.
 
 cPanel → **Cron Jobs** → add two jobs (replace `YOURCPCAINERUSERNAME`):
 
