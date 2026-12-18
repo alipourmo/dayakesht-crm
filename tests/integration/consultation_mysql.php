@@ -195,6 +195,7 @@ try {
     try { $service->listCases('', 'bogus'); throw new RuntimeException('Invalid case filter accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     $followups = new \Dayakesht\Services\ConsultationFollowupService();
     try { $followups->create($id, 'Follow up', '1403/01/01', $user); throw new RuntimeException('Unauthorized followup accepted'); } catch (DomainException $e) { /* expected */ }
+    try { $followups->search(); throw new RuntimeException('Unauthorized cross-user followup queue accepted'); } catch (DomainException $e) { /* expected */ }
     $grant('consultations.manage_followups');
     foreach ([['', '1403/01/01', $user], ['Follow up', '1402/12/30', $user], ['Follow up', '1403/01/01', 999999999]] as [$desc, $due, $assignee]) {
         try { $followups->create($id, $desc, $due, $assignee); throw new RuntimeException('Invalid followup accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
@@ -228,6 +229,14 @@ try {
     if ($notifications->generateConsultationFollowupReminders() !== 0) throw new RuntimeException('Reminder sent without consultation access');
     $grant('consultations.view');
     $db->update('consultation_followups', ['due_on' => date('Y-m-d', strtotime('+1 day'))], 'id = ?', [$otherFollowup]);
+    for ($i = 0; $i < 26; $i++) {
+        $db->insert('consultation_followups', ['consultation_id' => $foreignCase, 'description' => 'Queue test', 'due_on' => '2099-01-01', 'assigned_user_id' => $otherUser, 'status' => $i % 2 ? 'done' : 'open', 'created_at' => now()]);
+    }
+    $queue1 = $followups->search('FOREIGN-' . $tag, '');
+    $queue2 = $followups->search('FOREIGN-' . $tag, '', 2);
+    if ($queue1['total'] !== 26 || $queue1['pages'] !== 2 || count($queue1['rows']) !== 25 || count($queue2['rows']) !== 1 || $followups->search('FOREIGN-' . $tag, 'open')['total'] !== 13 || $followups->search('FOREIGN-' . $tag, '', 999)['page'] !== 2) throw new RuntimeException('Followup queue pagination or status filter failed');
+    if ($followups->search('FOREIGN-' . $tag . '%', '')['total'] !== 0) throw new RuntimeException('Followup queue wildcard not escaped');
+    try { $followups->search('', 'invalid'); throw new RuntimeException('Invalid followup status filter accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     try { $followups->finish($id, $followupId, 'cancelled'); throw new RuntimeException('Final followup changed'); } catch (InvalidArgumentException $e) { /* expected */ }
     if ((int) $db->value('SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ? AND action IN (?,?)', ['consultation', $id, 'create_followup', 'finish_followup']) !== 3) throw new RuntimeException('Followup audit missing or duplicated');
     $invalidUpdate = $update; $invalidUpdate['request_type'] = 'invalid';

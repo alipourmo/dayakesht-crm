@@ -25,6 +25,29 @@ final class ConsultationFollowupService
         return App::db()->select("SELECT f.id, f.consultation_id, f.description, f.due_on, c.code, c.title, c.status case_status FROM consultation_followups f JOIN consultations c ON c.id = f.consultation_id WHERE f.assigned_user_id = ? AND f.status = 'open' ORDER BY f.due_on, f.id LIMIT 200", [Auth::id()]);
     }
 
+    /** Cross-user management queue; case permissions apply to all records. */
+    public function search(string $search = '', string $status = 'open', int $page = 1): array
+    {
+        $this->authorize();
+        $search = mb_substr(trim($search), 0, 100);
+        if ($status !== '' && !isset(self::STATUSES[$status])) throw new InvalidArgumentException('وضعیت پیگیری معتبر نیست.');
+        $conditions = []; $params = [];
+        if ($status !== '') { $conditions[] = 'f.status = ?'; $params[] = $status; }
+        if ($search !== '') {
+            $needle = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search) . '%';
+            $conditions[] = "(c.code LIKE ? ESCAPE '!' OR c.title LIKE ? ESCAPE '!' OR u.name LIKE ? ESCAPE '!')";
+            array_push($params, $needle, $needle, $needle);
+        }
+        $where = $conditions ? ' WHERE ' . implode(' AND ', $conditions) : '';
+        $from = ' FROM consultation_followups f JOIN consultations c ON c.id = f.consultation_id JOIN users u ON u.id = f.assigned_user_id';
+        $db = App::db();
+        $total = (int) $db->value('SELECT COUNT(*)' . $from . $where, $params);
+        $perPage = 25; $pages = max(1, (int) ceil($total / $perPage));
+        $page = min(max(1, $page), $pages);
+        $rows = $db->select('SELECT f.id, f.description, f.due_on, f.status, c.id case_id, c.code case_code, c.title case_title, c.status case_status, u.name assignee_name' . $from . $where . ' ORDER BY f.due_on, f.id LIMIT ' . $perPage . ' OFFSET ' . (($page - 1) * $perPage), $params);
+        return ['rows' => $rows, 'total' => $total, 'page' => $page, 'pages' => $pages, 'search' => $search, 'status' => $status];
+    }
+
     public function create(int $caseId, string $description, string $jalaliDueDate, mixed $assignedUser): int
     {
         $this->authorize();

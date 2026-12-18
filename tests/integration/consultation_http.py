@@ -100,6 +100,16 @@ try:
         internal = client()
         _, internal_page = login(internal, fixture['users']['internal'], case_path)
         assert fixture['internal_marker'].encode() in internal_page and 'ثبت یادداشت (داخلی)'.encode() in internal_page
+        manager = client()
+        manager_csrf, _ = login(manager, fixture['users']['followup_manager'], case_path)
+        followup_form = urllib.parse.urlencode({'_token': manager_csrf, 'description': 'FOLLOWUP-QUEUE-HTTP', 'due_on': '1404/01/01', 'assigned_user_id': fixture['user_ids']['followup_manager']}).encode()
+        assert request(manager, case_path + '/followups', followup_form)[0] == 302
+        queue_path = '/consultations/followups/manage'
+        assert request(allowed, queue_path)[0] == 403
+        status, queue_page, _ = request(manager, queue_path)
+        assert status == 200 and b'FOLLOWUP-QUEUE-HTTP' in queue_page
+        assert fixture['internal_marker'].encode() not in queue_page
+        assert b'FOLLOWUP-QUEUE-HTTP' not in request(manager, queue_path + '?status=done')[1]
         sample_client = client()
         sample_csrf, sample_page = login(sample_client, fixture['users']['sample'], case_path)
         sample_form = urllib.parse.urlencode({'_token': sample_csrf, 'sample_type': 'soil', 'description': 'SAMPLE-HTTP-MARKER', 'collected_on': '1403/01/01'}).encode()

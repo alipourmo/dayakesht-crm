@@ -153,6 +153,21 @@ final class ConsultationController extends Controller
         $this->success('پیوست پرونده ثبت شد.', 'consultations/' . $id);
     }
 
+    public function followupsIndex(): void
+    {
+        if (!\Dayakesht\Core\Auth::can('consultations.manage_followups')) {
+            http_response_code(403);
+            $this->view('errors/403', ['title' => 'عدم دسترسی']);
+            return;
+        }
+        $search = is_string($_GET['q'] ?? null) ? $_GET['q'] : '';
+        $status = is_string($_GET['status'] ?? null) ? $_GET['status'] : 'open';
+        if ($status !== '' && !isset(ConsultationFollowupService::STATUSES[$status])) $status = 'open';
+        $page = filter_var($_GET['page'] ?? 1, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 1000000]]) ?: 1;
+        $result = (new ConsultationFollowupService())->search($search, $status, $page);
+        $this->view('consultations/followups_index', ['title' => 'مدیریت پیگیری‌ها', 'result' => $result]);
+    }
+
     public function myFollowups(): void
     {
         $this->view('consultations/followups', ['title' => 'پیگیری‌های من', 'followups' => (new ConsultationFollowupService())->myOpenFollowups()]);
