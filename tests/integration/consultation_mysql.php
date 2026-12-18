@@ -53,6 +53,25 @@ try {
     try { $timeline->events($id); throw new RuntimeException('Timeline without view access accepted'); } catch (DomainException $e) { /* expected */ }
     try { $service->listCases(); throw new RuntimeException('Case list without view access accepted'); } catch (DomainException $e) { /* expected */ }
     $grant('consultations.view');
+    $samples = new \Dayakesht\Services\ConsultationSampleService();
+    try { $samples->listForCase($id); throw new RuntimeException('Sample list without permission accepted'); } catch (DomainException $e) { /* expected */ }
+    $grant('samples.create');
+    try { $samples->create($id, 'soil', '', ''); throw new RuntimeException('Sample without view permission accepted'); } catch (DomainException $e) { /* expected */ }
+    $grant('samples.view');
+    foreach ([['invalid', '', ''], ['soil', '', '1402/12/30'], ['soil', '', '1499/01/01'], ['soil', str_repeat('a', 2001), '']] as [$type, $description, $collected]) {
+        try { $samples->create($id, $type, $description, $collected); throw new RuntimeException('Invalid sample accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    }
+    $sampleId = $samples->create($id, 'soil', 'Sample test', '۱۴۰۳/۰۱/۰۱');
+    $unknownDateId = $samples->create($id, 'water', '', '');
+    $sample = $db->one('SELECT * FROM consultation_samples WHERE id = ?', [$sampleId]);
+    if ($sample['collected_on'] !== '2024-03-20' || (int) $sample['consultation_id'] !== $id || !str_starts_with($sample['code'], 'SMP-')) throw new RuntimeException('Sample details incorrect');
+    if ($db->value('SELECT collected_on FROM consultation_samples WHERE id = ?', [$unknownDateId]) !== null || count($samples->listForCase($id)) !== 2) throw new RuntimeException('Sample list or optional date incorrect');
+    if ((int) $db->value('SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ? AND action = ?', ['consultation', $id, 'register_sample']) !== 2) throw new RuntimeException('Sample audit missing or duplicated');
+    if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'sample')) !== 2) throw new RuntimeException('Sample timeline event missing');
+    $db->execute('DELETE rp FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ? AND p.code = ?', [$role, 'samples.view']);
+    if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'sample')) !== 0) throw new RuntimeException('Sample timeline event leaked');
+    try { $samples->listForCase($id); throw new RuntimeException('Revoked sample access was retained'); } catch (DomainException $e) { /* expected */ }
+    $grant('samples.view');
     for ($i = 0; $i < 26; $i++) {
         $db->insert('consultations', ['code' => 'SEARCH-' . $tag . '-' . $i, 'party_id' => $party, 'title' => 'Paged test', 'request_type' => 'other', 'source' => 'phone', 'description' => 'test', 'status' => 'new', 'priority' => 'normal', 'created_at' => now()]);
     }
@@ -143,6 +162,8 @@ try {
     if ($notifications->generateConsultationFollowupReminders() !== 0) throw new RuntimeException('Reminder generated for final case or completed followup');
     try { $service->assign($id, null); throw new RuntimeException('Final case assignment was modified'); } catch (InvalidArgumentException $e) { /* expected */ }
     try { $followups->create($id, 'Closed case', '1403/01/01', $user); throw new RuntimeException('Followup on final case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    try { $samples->create($id, 'plant', '', ''); throw new RuntimeException('Sample on final case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    if ((int) $db->value('SELECT COUNT(*) FROM consultation_samples WHERE consultation_id = ?', [$id]) !== 2) throw new RuntimeException('Rejected sample persisted');
     try { $service->updateDetails($id, $update); throw new RuntimeException('Final case details were modified'); } catch (InvalidArgumentException $e) { /* expected */ }
     try { $service->addNote($id, 'follow_up', 'After closure', false); throw new RuntimeException('Note added to final case'); } catch (InvalidArgumentException $e) { /* expected */ }
     if ((int) $db->value('SELECT COUNT(*) FROM consultation_notes WHERE consultation_id = ?', [$id]) !== 2) throw new RuntimeException('Rejected note was persisted');

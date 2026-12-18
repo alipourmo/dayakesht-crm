@@ -100,6 +100,15 @@ try:
         internal = client()
         _, internal_page = login(internal, fixture['users']['internal'], case_path)
         assert fixture['internal_marker'].encode() in internal_page and 'ثبت یادداشت (داخلی)'.encode() in internal_page
+        sample_client = client()
+        sample_csrf, sample_page = login(sample_client, fixture['users']['sample'], case_path)
+        sample_form = urllib.parse.urlencode({'_token': sample_csrf, 'sample_type': 'soil', 'description': 'SAMPLE-HTTP-MARKER', 'collected_on': '1403/01/01'}).encode()
+        assert request(allowed, case_path + '/samples', sample_form)[0] == 403
+        assert request(sample_client, case_path + '/samples', sample_form)[0] == 302
+        status, sample_page, _ = request(sample_client, case_path)
+        assert status == 200 and b'SAMPLE-HTTP-MARKER' in sample_page and 'ثبت نمونه'.encode() in sample_page
+        status, hidden_page, _ = request(allowed, case_path)
+        assert status == 200 and b'SAMPLE-HTTP-MARKER' not in hidden_page and 'ثبت نمونه'.encode() not in hidden_page
         # A genuine 1x1 PNG, detected by finfo rather than the client MIME type.
         png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
         data, headers = multipart('', png, 'valid.png')

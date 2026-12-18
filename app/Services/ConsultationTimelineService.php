@@ -37,6 +37,10 @@ final class ConsultationTimelineService
         $add('followup_finished', $rows, static fn(array $r): string => 'پیگیری ' . (ConsultationFollowupService::STATUSES[$r['status']] ?? $r['status']));
         $rows = $db->select("SELECT a.id, a.created_at event_at, u.name actor FROM attachments a LEFT JOIN users u ON u.id = a.uploaded_by WHERE a.entity_type = 'consultation' AND a.entity_id = ? ORDER BY a.id DESC LIMIT 200", [$caseId]);
         $add('attachment', $rows, static fn(array $r): string => 'ثبت پیوست');
+        if (Auth::can('samples.view')) {
+            $rows = $db->select('SELECT s.id, s.created_at event_at, u.name actor FROM consultation_samples s LEFT JOIN users u ON u.id = s.created_by WHERE s.consultation_id = ? ORDER BY s.id DESC LIMIT 200', [$caseId]);
+            $add('sample', $rows, static fn(array $r): string => 'ثبت نمونه');
+        }
         $rows = $db->select("SELECT a.id, a.created_at event_at, u.name actor FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id WHERE a.entity_type = 'consultation' AND a.entity_id = ? AND a.action = 'update' ORDER BY a.id DESC LIMIT 200", [$caseId]);
         $add('details_updated', $rows, static fn(array $r): string => 'ویرایش اطلاعات پرونده');
         usort($events, static fn(array $a, array $b): int => strcmp($b['created_at'], $a['created_at']) ?: strcmp($a['kind'], $b['kind']) ?: ($b['id'] <=> $a['id']));

@@ -56,6 +56,7 @@ $router->post('/consultations/{id}/assign', [ConsultationController::class, 'ass
 $router->post('/consultations/{id}/notes', [ConsultationController::class, 'addNote'], 'consultations.edit');
 $router->post('/consultations/{id}/update', [ConsultationController::class, 'updateDetails'], 'consultations.update');
 $router->post('/consultations/{id}/attachments', [ConsultationController::class, 'uploadAttachment'], 'consultations.upload');
+$router->post('/consultations/{id}/samples', [ConsultationController::class, 'createSample'], 'samples.create');
 $router->post('/consultations/{id}/followups', [ConsultationController::class, 'createFollowup'], 'consultations.manage_followups');
 $router->post('/consultations/{id}/followups/{followup}', [ConsultationController::class, 'finishFollowup'], 'consultations.manage_followups');
 

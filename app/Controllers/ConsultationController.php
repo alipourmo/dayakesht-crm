@@ -5,6 +5,7 @@ use Dayakesht\Services\ConsultationService;
 use Dayakesht\Services\ConsultationFollowupService;
 use Dayakesht\Services\ConsultationAttachmentService;
 use Dayakesht\Services\ConsultationTimelineService;
+use Dayakesht\Services\ConsultationSampleService;
 use Dayakesht\Services\AttachmentUploadException;
 use InvalidArgumentException;
 
@@ -37,6 +38,16 @@ final class ConsultationController extends Controller
             $this->fail($e->getMessage(), 'consultations/create');
         }
         $this->success('پرونده مشاوره ثبت شد.', 'consultations/' . $id);
+    }
+
+    public function createSample(int $id): void
+    {
+        try {
+            (new ConsultationSampleService())->create($id, (string) ($_POST['sample_type'] ?? ''), (string) ($_POST['description'] ?? ''), (string) ($_POST['collected_on'] ?? ''));
+        } catch (InvalidArgumentException|\DomainException $e) {
+            $this->fail($e->getMessage(), 'consultations/' . $id);
+        }
+        $this->success('نمونه ثبت شد.', 'consultations/' . $id);
     }
 
     public function uploadAttachment(int $id): void
@@ -131,6 +142,7 @@ final class ConsultationController extends Controller
         $followups = $this->db()->select('SELECT f.*, u.name assignee_name FROM consultation_followups f JOIN users u ON u.id = f.assigned_user_id WHERE f.consultation_id = ? ORDER BY f.id DESC', [$id]);
         $attachments = $this->db()->select('SELECT id, original_name, size, created_at FROM attachments WHERE entity_type = ? AND entity_id = ? ORDER BY id DESC', ['consultation', $id]);
         $timeline = (new ConsultationTimelineService())->events($id);
-        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes, 'followups' => $followups, 'attachments' => $attachments, 'timeline' => $timeline]);
+        $samples = \Dayakesht\Core\Auth::can('samples.view') ? (new ConsultationSampleService())->listForCase($id) : null;
+        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes, 'followups' => $followups, 'attachments' => $attachments, 'timeline' => $timeline, 'samples' => $samples]);
     }
 }
