@@ -148,10 +148,24 @@ try {
     $result = $db->one('SELECT * FROM laboratory_results WHERE id = ?', [$resultId]);
     $correction = $db->one('SELECT * FROM laboratory_results WHERE id = ?', [$correctionId]);
     if ($result['result_text'] !== 'Result private test' || $result['reported_on'] !== '2024-03-20' || (int) $correction['corrects_result_id'] !== $resultId || count($resultService->listForCase($id)) !== 2) throw new RuntimeException('Result or append-only correction incorrect');
+    $reviews = new \Dayakesht\Services\LaboratoryResultReviewService();
+    try { $reviews->review($id, $resultId, 'Review'); throw new RuntimeException('Review without permission accepted'); } catch (DomainException $e) { /* expected */ }
+    $grant('lab_results.review');
+    foreach (['', str_repeat('a', 501)] as $note) {
+        try { $reviews->review($id, $resultId, $note); throw new RuntimeException('Invalid review accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    }
+    try { $reviews->review($foreignCase, $resultId, 'Wrong case'); throw new RuntimeException('Cross-case review accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    $reviewId = $reviews->review($id, $resultId, 'Internal review test');
+    try { $reviews->review($id, $resultId, 'Duplicate'); throw new RuntimeException('Duplicate review accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    $review = $db->one('SELECT * FROM laboratory_result_reviews WHERE id = ?', [$reviewId]);
+    if ($review['note'] !== 'Internal review test' || (int) $review['created_by'] !== $user || count($reviews->listForCase($id)) !== 1 || (int) $db->value('SELECT COUNT(*) FROM laboratory_result_reviews WHERE result_id = ?', [$correctionId]) !== 0) throw new RuntimeException('Review details or correction independence incorrect');
+    if ((int) $db->value('SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ? AND action = ?', ['consultation', $id, 'review_lab_result']) !== 1) throw new RuntimeException('Review audit missing');
+    if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'lab_result_review')) !== 1) throw new RuntimeException('Review timeline missing');
     if ((int) $db->value('SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ? AND action = ?', ['consultation', $id, 'record_lab_result']) !== 2) throw new RuntimeException('Result audit missing or duplicated');
     if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'lab_result')) !== 2) throw new RuntimeException('Result timeline event missing');
     $db->execute('DELETE rp FROM role_permissions rp JOIN permissions p ON p.id = rp.permission_id WHERE rp.role_id = ? AND p.code = ?', [$role, 'lab_results.view']);
-    if (count(array_filter($timeline->events($id), fn($e) => $e['kind'] === 'lab_result')) !== 0) throw new RuntimeException('Result timeline leaked');
+    if (count(array_filter($timeline->events($id), fn($e) => in_array($e['kind'], ['lab_result', 'lab_result_review'], true))) !== 0) throw new RuntimeException('Result or review timeline leaked');
+    try { $reviews->listForCase($id); throw new RuntimeException('Revoked review access retained'); } catch (DomainException $e) { /* expected */ }
     try { $resultService->listForCase($id); throw new RuntimeException('Revoked result access retained'); } catch (DomainException $e) { /* expected */ }
     $grant('lab_results.view');
     for ($i = 0; $i < 26; $i++) {
@@ -247,6 +261,7 @@ try {
     try { $samples->create($id, 'plant', '', ''); throw new RuntimeException('Sample on final case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     try { $labService->create($id, $sampleId, $lab, 'Test', '1403/01/01'); throw new RuntimeException('Lab request on final case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     try { $resultService->create($id, $labRequestId, 'result', null, '1403/01/01', 'Closed case'); throw new RuntimeException('Lab result on final case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    try { $reviews->review($id, $correctionId, 'Closed case'); throw new RuntimeException('Lab review on final case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     if ((int) $db->value('SELECT COUNT(*) FROM laboratory_results WHERE laboratory_request_id = ?', [$labRequestId]) !== 2) throw new RuntimeException('Rejected lab result persisted');
     if ((int) $db->value('SELECT COUNT(*) FROM consultation_samples WHERE consultation_id = ?', [$id]) !== 2) throw new RuntimeException('Rejected sample persisted');
     try { $service->updateDetails($id, $update); throw new RuntimeException('Final case details were modified'); } catch (InvalidArgumentException $e) { /* expected */ }

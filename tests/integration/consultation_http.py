@@ -148,6 +148,14 @@ try:
         result_match = re.search(rb'<option value="(\d+)">RES-', result_page)
         assert result_match, 'Prior result choice missing'
         result_id = result_match.group(1).decode()
+        result_review = case_path + f'/lab-results/{result_id}/review'
+        review_form = urllib.parse.urlencode({'_token': sample_csrf, 'note': 'REVIEW-HTTP-PRIVATE-MARKER'}).encode()
+        assert request(lab_only, result_review, review_form)[0] == 403
+        assert request(sample_client, result_review, b'')[0] == 419
+        assert request(sample_client, result_review, review_form)[0] == 302
+        status, reviewed_page, _ = request(sample_client, case_path)
+        assert status == 200 and b'REVIEW-HTTP-PRIVATE-MARKER' in reviewed_page and 'ثبت بررسی داخلی نتیجه آزمایش'.encode() in reviewed_page
+        assert request(lab_only, case_path)[1].find(b'REVIEW-HTTP-PRIVATE-MARKER') == -1
         result_upload = case_path + f'/lab-results/{result_id}/attachments'
         png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
         data, headers = multipart(lab_only_csrf, png, 'result.png')
