@@ -157,6 +157,26 @@ try:
         assert request(allowed, case_path + '/attachments', data, headers)[0] == 302
         data, headers = multipart(csrf, png, 'closed.png')
         assert request(allowed, f'/consultations/{closed}/attachments', data, headers)[0] == 302
+        # A stale legacy draft must not be issued silently, even through HTTP.
+        invoice_path = f"/invoices/{fixture['invoice']}"
+        finance = client()
+        finance_csrf, _ = login(finance, fixture['users']['finance'], invoice_path)
+        issue_form = urllib.parse.urlencode({'_token': finance_csrf}).encode()
+        assert request(allowed, invoice_path + '/issue', issue_form)[0] == 403
+        assert request(finance, invoice_path + '/issue', b'')[0] == 419
+        assert request(finance, invoice_path + '/issue', issue_form)[0] == 302
+        status, blocked_page, _ = request(finance, invoice_path)
+        assert status == 200 and 'جمع پیش‌نویس با محاسبه دقیق متفاوت است'.encode() in blocked_page
+        subprocess.run(['php', 'tests/integration/http_invoice_verify.php', str(fixture['invoice']), 'blocked'], check=True)
+        update_form = urllib.parse.urlencode({'_token': finance_csrf, 'party_id': fixture['party'], 'channel': 'direct', 'partner_id': '', 'issue_date': '1404/10/11', 'due_date': '', 'discount_total': '0', 'shipping_cost': '0', 'other_cost': '0', 'items[0][variant_id]': '', 'items[0][title]': 'HTTP invoice precision', 'items[0][quantity]': '0.1234', 'items[0][unit_price]': '1000', 'items[0][discount]': '0'}).encode()
+        assert request(finance, invoice_path + '/update', update_form)[0] == 302
+        status, reviewed_page, _ = request(finance, invoice_path)
+        assert status == 200 and 'پیش‌نویس به‌روزرسانی شد'.encode() in reviewed_page
+        assert request(finance, invoice_path + '/issue', issue_form)[0] == 302
+        status, issued_page, _ = request(finance, invoice_path)
+        assert status == 200 and 'فاکتور صادر و سند حسابداری آن ثبت شد'.encode() in issued_page
+        assert request(finance, invoice_path + '/issue', issue_form)[0] == 302
+        subprocess.run(['php', 'tests/integration/http_invoice_verify.php', str(fixture['invoice']), 'issued'], check=True)
         # Keep two sessions open while the underlying role changes, as on a real host.
         second_session = client()
         second_csrf, second_page = login(second_session, fixture['users']['sample'], case_path)
