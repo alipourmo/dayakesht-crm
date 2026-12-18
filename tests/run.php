@@ -107,5 +107,36 @@ test('Attachment access requires a known entity and matching permission', functi
     assertTrueValue(!\Dayakesht\Services\AttachmentAccessPolicy::allows('', fn() => true));
 });
 
+test('Exact rial arithmetic matches known financial precision examples', function () {
+    assertSameValue(8, PHP_INT_SIZE);
+    assertSameValue(1111488388035039, \Dayakesht\Services\ExactRialMath::quantityTimesRials('0.1234', 9007199254740993, 'half_up'));
+    assertSameValue(9007199254740993, \Dayakesht\Services\ExactRialMath::tomanToRials('900719925474099.3'));
+    assertSameValue(1, \Dayakesht\Services\ExactRialMath::quantityTimesRials('0.5', 1, 'half_up'));
+    assertSameValue(0, \Dayakesht\Services\ExactRialMath::quantityTimesRials('0.5', 1, 'floor'));
+    assertSameValue(PHP_INT_MAX, \Dayakesht\Services\ExactRialMath::tomanToRials('922337203685477580.7'));
+    assertSameValue(PHP_INT_MAX, \Dayakesht\Services\ExactRialMath::proportion(PHP_INT_MAX, PHP_INT_MAX, PHP_INT_MAX, 'floor'));
+});
+
+test('Exact rial arithmetic agrees with independently generated integer reference vectors', function () {
+    $vectors = json_decode(file_get_contents(__DIR__ . '/fixtures/exact_rial_math.json'), true, 512, JSON_THROW_ON_ERROR);
+    foreach ($vectors['quantities'] as $v) {
+        foreach (['floor', 'half_up'] as $mode) assertSameValue((int) $v[$mode], \Dayakesht\Services\ExactRialMath::quantityTimesRials($v['quantity'], (int) $v['rials'], $mode), 'quantity=' . $v['quantity'] . ' mode=' . $mode);
+    }
+    foreach ($vectors['ratios'] as $v) {
+        foreach (['floor', 'half_up'] as $mode) assertSameValue((int) $v[$mode], \Dayakesht\Services\ExactRialMath::proportion((int) $v['rials'], (int) $v['numerator'], (int) $v['denominator'], $mode), 'ratio mode=' . $mode);
+    }
+});
+
+test('Exact rial arithmetic rejects invalid scales, negative inputs and overflow', function () {
+    foreach ([fn() => \Dayakesht\Services\ExactRialMath::quantityTimesRials('1.00001', 1, 'half_up'), fn() => \Dayakesht\Services\ExactRialMath::quantityTimesRials('1e3', 1, 'floor'), fn() => \Dayakesht\Services\ExactRialMath::quantityTimesRials('1', -1, 'floor'), fn() => \Dayakesht\Services\ExactRialMath::quantityTimesRials('1', 1, 'unknown'), fn() => \Dayakesht\Services\ExactRialMath::proportion(1, 1, 0, 'floor'), fn() => \Dayakesht\Services\ExactRialMath::tomanToRials('1.01')] as $invalid) {
+        $thrown = false; try { $invalid(); } catch (InvalidArgumentException) { $thrown = true; }
+        assertTrueValue($thrown, 'invalid input accepted');
+    }
+    foreach ([fn() => \Dayakesht\Services\ExactRialMath::tomanToRials('922337203685477580.8'), fn() => \Dayakesht\Services\ExactRialMath::addRials(PHP_INT_MAX, 1), fn() => \Dayakesht\Services\ExactRialMath::quantityTimesRials('2', PHP_INT_MAX, 'floor')] as $overflow) {
+        $thrown = false; try { $overflow(); } catch (OverflowException) { $thrown = true; }
+        assertTrueValue($thrown, 'overflow was not rejected');
+    }
+});
+
 echo "\n{$tests} tests, " . count($failures) . " failure(s).\n";
 exit($failures ? 1 : 0);

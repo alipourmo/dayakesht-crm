@@ -1,0 +1,120 @@
+<?php
+namespace Dayakesht\Services;
+
+use InvalidArgumentException;
+use OverflowException;
+
+/**
+ * Standalone non-negative exact arithmetic primitives. Not yet used for posting.
+ * Rounding is explicit at each call; strings avoid float and intermediate overflow.
+ */
+final class ExactRialMath
+{
+    public static function quantityTimesRials(string $quantity, int $rials, string $rounding): int
+    {
+        if ($rials < 0 || !preg_match('/\A([0-9]{1,14})(?:\.([0-9]{1,4}))?\z/D', $quantity, $parts)) throw new InvalidArgumentException('مقدار یا مبلغ معتبر نیست.');
+        $fraction = $parts[2] ?? '';
+        $scaled = self::normalize($parts[1] . $fraction);
+        $denominator = '1' . str_repeat('0', strlen($fraction));
+        return self::roundedRatio(self::multiply($scaled, (string) $rials), $denominator, $rounding);
+    }
+
+    public static function proportion(int $rials, int $numerator, int $denominator, string $rounding): int
+    {
+        if ($rials < 0 || $numerator < 0 || $denominator <= 0) throw new InvalidArgumentException('نسبت مالی معتبر نیست.');
+        return self::roundedRatio(self::multiply((string) $rials, (string) $numerator), (string) $denominator, $rounding);
+    }
+
+    /** Accepts only whole rials: at most one decimal digit in toman. */
+    public static function tomanToRials(string $toman): int
+    {
+        if (!preg_match('/\A([0-9]{1,19})(?:\.([0-9]))?\z/D', $toman, $parts)) throw new InvalidArgumentException('مبلغ تومان معتبر نیست.');
+        return self::toInt(self::normalize($parts[1] . ($parts[2] ?? '0')));
+    }
+
+    public static function addRials(int $left, int $right): int
+    {
+        if ($left < 0 || $right < 0) throw new InvalidArgumentException('مبلغ منفی مجاز نیست.');
+        return self::toInt(self::add((string) $left, (string) $right));
+    }
+
+    private static function roundedRatio(string $numerator, string $denominator, string $rounding): int
+    {
+        if (!in_array($rounding, ['floor', 'half_up'], true)) throw new InvalidArgumentException('روش گردکردن معتبر نیست.');
+        [$quotient, $remainder] = self::divide($numerator, $denominator);
+        if ($rounding === 'half_up' && self::compare(self::multiply($remainder, '2'), $denominator) >= 0) $quotient = self::add($quotient, '1');
+        return self::toInt($quotient);
+    }
+
+    private static function normalize(string $value): string
+    {
+        $value = ltrim($value, '0');
+        return $value === '' ? '0' : $value;
+    }
+
+    private static function compare(string $left, string $right): int
+    {
+        $left = self::normalize($left); $right = self::normalize($right);
+        return (strlen($left) <=> strlen($right)) ?: strcmp($left, $right);
+    }
+
+    private static function add(string $left, string $right): string
+    {
+        $i = strlen($left) - 1; $j = strlen($right) - 1; $carry = 0; $result = '';
+        while ($i >= 0 || $j >= 0 || $carry > 0) {
+            $sum = ($i >= 0 ? ord($left[$i--]) - 48 : 0) + ($j >= 0 ? ord($right[$j--]) - 48 : 0) + $carry;
+            $result .= (string) ($sum % 10); $carry = intdiv($sum, 10);
+        }
+        return self::normalize(strrev($result));
+    }
+
+    /** Precondition: left >= right, both non-negative integer strings. */
+    private static function subtract(string $left, string $right): string
+    {
+        $i = strlen($left) - 1; $j = strlen($right) - 1; $borrow = 0; $result = '';
+        while ($i >= 0) {
+            $digit = ord($left[$i--]) - 48 - $borrow - ($j >= 0 ? ord($right[$j--]) - 48 : 0);
+            $borrow = $digit < 0 ? 1 : 0;
+            $result .= (string) ($digit < 0 ? $digit + 10 : $digit);
+        }
+        return self::normalize(strrev($result));
+    }
+
+    private static function multiply(string $left, string $right): string
+    {
+        $left = self::normalize($left); $right = self::normalize($right);
+        $a = strlen($left); $b = strlen($right); $digits = array_fill(0, $a + $b, 0);
+        for ($i = $a - 1; $i >= 0; $i--) {
+            for ($j = $b - 1; $j >= 0; $j--) $digits[$i + $j + 1] += (ord($left[$i]) - 48) * (ord($right[$j]) - 48);
+        }
+        for ($i = count($digits) - 1; $i > 0; $i--) {
+            $digits[$i - 1] += intdiv($digits[$i], 10);
+            $digits[$i] %= 10;
+        }
+        return self::normalize(implode('', $digits));
+    }
+
+    /** Long division; quotient and remainder stay decimal strings. */
+    private static function divide(string $numerator, string $denominator): array
+    {
+        $denominator = self::normalize($denominator);
+        if ($denominator === '0') throw new InvalidArgumentException('تقسیم بر صفر مجاز نیست.');
+        $quotient = ''; $remainder = '0';
+        for ($i = 0, $length = strlen($numerator); $i < $length; $i++) {
+            $remainder = self::normalize(($remainder === '0' ? '' : $remainder) . $numerator[$i]);
+            $digit = 0;
+            while (self::compare($remainder, $denominator) >= 0) {
+                $remainder = self::subtract($remainder, $denominator);
+                $digit++;
+            }
+            $quotient .= (string) $digit;
+        }
+        return [self::normalize($quotient), $remainder];
+    }
+
+    private static function toInt(string $value): int
+    {
+        if (PHP_INT_SIZE !== 8 || self::compare($value, (string) PHP_INT_MAX) > 0) throw new OverflowException('مبلغ از محدوده پشتیبانی‌شده خارج است.');
+        return (int) $value;
+    }
+}
