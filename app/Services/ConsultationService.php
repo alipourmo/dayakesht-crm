@@ -55,6 +55,41 @@ final class ConsultationService
         });
     }
 
+    public static function detailsVersion(array $case): string
+    {
+        return hash('sha256', json_encode(array_map(static fn($key) => $case[$key], ['title', 'description', 'request_type', 'source', 'priority']), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+    }
+
+    public function updateDetails(int $id, array $data): void
+    {
+        if (!Auth::can('consultations.view') || !Auth::can('consultations.update')) throw new \DomainException('شما مجوز ویرایش پرونده را ندارید.');
+        $title = trim((string) ($data['title'] ?? ''));
+        $description = trim((string) ($data['description'] ?? ''));
+        $type = (string) ($data['request_type'] ?? '');
+        $source = (string) ($data['source'] ?? '');
+        $priority = (string) ($data['priority'] ?? '');
+        $version = (string) ($data['version'] ?? '');
+        if ($id < 1 || $title === '' || mb_strlen($title) > 255 || $description === '' || mb_strlen($description) > 20000 || !isset(self::TYPES[$type], self::SOURCES[$source], self::PRIORITIES[$priority])) {
+            throw new InvalidArgumentException('اطلاعات پرونده مشاوره معتبر یا کامل نیست.');
+        }
+        $db = App::db();
+        $db->transaction(function () use ($db, $id, $title, $description, $type, $source, $priority, $version): void {
+            $case = $db->one('SELECT status, title, description, request_type, source, priority FROM consultations WHERE id = ? FOR UPDATE', [$id]);
+            if (!$case) throw new InvalidArgumentException('پرونده یافت نشد.');
+            if (in_array($case['status'], self::FINAL_STATUSES, true)) throw new InvalidArgumentException('برای ویرایش ابتدا پرونده را بازگشایی کنید.');
+            if (!hash_equals(self::detailsVersion($case), $version)) throw new InvalidArgumentException('اطلاعات پرونده تغییر کرده است؛ صفحه را تازه‌سازی و دوباره تلاش کنید.');
+            unset($case['status']);
+            $new = ['title' => $title, 'description' => $description, 'request_type' => $type, 'source' => $source, 'priority' => $priority];
+            $oldChanges = []; $newChanges = [];
+            foreach ($new as $key => $value) {
+                if ($case[$key] !== $value) { $oldChanges[$key] = $case[$key]; $newChanges[$key] = $value; }
+            }
+            if (!$newChanges) return;
+            $db->update('consultations', $newChanges + ['updated_at' => now()], 'id = ?', [$id]);
+            (new AuditService())->log('update', 'consultation', $id, $oldChanges, $newChanges, 'ویرایش اطلاعات پرونده مشاوره');
+        });
+    }
+
     public function notes(int $id): array
     {
         if (!Auth::can('consultations.view')) throw new \DomainException('شما مجوز مشاهده پرونده را ندارید.');

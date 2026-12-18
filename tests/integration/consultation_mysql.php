@@ -44,8 +44,21 @@ try {
     $grant('consultations.assign');
     try { $service->assign($id, $user); throw new RuntimeException('Expert without view permission was accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     $grant('consultations.edit');
+    $update = ['title' => 'Updated title', 'description' => 'Updated details', 'request_type' => 'pest', 'source' => 'phone', 'priority' => 'high', 'party_id' => $other, 'farm_id' => $otherFarm, 'version' => ConsultationService::detailsVersion($row)];
+    try { $service->updateDetails($id, $update); throw new RuntimeException('Unauthorized update accepted'); } catch (DomainException $e) { /* expected */ }
+    $grant('consultations.update');
+    try { $service->updateDetails($id, $update); throw new RuntimeException('Update without view accepted'); } catch (DomainException $e) { /* expected */ }
     try { $service->addNote($id, 'note', 'No view access', false); throw new RuntimeException('Note without view access accepted'); } catch (DomainException $e) { /* expected */ }
     $grant('consultations.view');
+    $invalidUpdate = $update; $invalidUpdate['request_type'] = 'invalid';
+    try { $service->updateDetails($id, $invalidUpdate); throw new RuntimeException('Invalid update accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    $service->updateDetails($id, $update);
+    $updated = $db->one('SELECT * FROM consultations WHERE id = ?', [$id]);
+    if ($updated['title'] !== 'Updated title' || (int) $updated['party_id'] !== $party || (int) $updated['farm_id'] !== $farm) throw new RuntimeException('Updated data or immutable relationships incorrect');
+    try { $service->updateDetails($id, $update); throw new RuntimeException('Stale update accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    $update['version'] = ConsultationService::detailsVersion($updated);
+    $service->updateDetails($id, $update);
+    if ((int) $db->value('SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ? AND action = ?', ['consultation', $id, 'update']) !== 1) throw new RuntimeException('Update audit missing or duplicated');
     foreach ([['invalid', 'text'], ['note', '   '], ['note', str_repeat('a', 20001)]] as [$type, $body]) {
         try { $service->addNote($id, $type, $body, false); throw new RuntimeException('Invalid note accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     }
@@ -69,6 +82,7 @@ try {
     $service->changeStatus($id, 'follow_up');
     $service->changeStatus($id, 'closed');
     try { $service->assign($id, null); throw new RuntimeException('Final case assignment was modified'); } catch (InvalidArgumentException $e) { /* expected */ }
+    try { $service->updateDetails($id, $update); throw new RuntimeException('Final case details were modified'); } catch (InvalidArgumentException $e) { /* expected */ }
     try { $service->addNote($id, 'follow_up', 'After closure', false); throw new RuntimeException('Note added to final case'); } catch (InvalidArgumentException $e) { /* expected */ }
     if ((int) $db->value('SELECT COUNT(*) FROM consultation_notes WHERE consultation_id = ?', [$id]) !== 2) throw new RuntimeException('Rejected note was persisted');
     if ((int) $db->value('SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ? AND action = ?', ['consultation', $id, 'add_note']) !== 2) throw new RuntimeException('Note audit missing or rejected operation audited');

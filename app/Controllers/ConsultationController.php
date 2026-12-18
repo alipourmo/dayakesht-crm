@@ -31,6 +31,16 @@ final class ConsultationController extends Controller
         $this->success('پرونده مشاوره ثبت شد.', 'consultations/' . $id);
     }
 
+    public function updateDetails(int $id): void
+    {
+        try {
+            (new ConsultationService())->updateDetails($id, $_POST);
+        } catch (InvalidArgumentException|\DomainException $e) {
+            $this->fail($e->getMessage(), 'consultations/' . $id);
+        }
+        $this->success('اطلاعات پرونده به‌روزرسانی شد.', 'consultations/' . $id);
+    }
+
     public function addNote(int $id): void
     {
         try {

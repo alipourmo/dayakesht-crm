@@ -53,6 +53,7 @@ $router->get('/consultations/{id}', [ConsultationController::class, 'show'], 'co
 $router->post('/consultations/{id}/status', [ConsultationController::class, 'changeStatus'], 'consultations.manage_status');
 $router->post('/consultations/{id}/assign', [ConsultationController::class, 'assign'], 'consultations.assign');
 $router->post('/consultations/{id}/notes', [ConsultationController::class, 'addNote'], 'consultations.edit');
+$router->post('/consultations/{id}/update', [ConsultationController::class, 'updateDetails'], 'consultations.update');
 
 // محصولات
 $router->get('/products', [ProductController::class, 'index'], 'products.view');

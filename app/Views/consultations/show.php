@@ -33,3 +33,12 @@
 <?php if (Auth::can('consultations.edit') && !in_array($case['status'], ['resolved','closed','cancelled'], true)): ?>
 <form method="post" action="<?= e(url('consultations/'.$case['id'].'/notes')) ?>" class="mt-3"><?= csrf_field() ?><label class="form-label" for="note_type">نوع بررسی</label><select id="note_type" name="note_type" class="form-select" required><?php foreach (ConsultationService::NOTE_TYPES as $key => $label): ?><option value="<?= e($key) ?>"><?= e($label) ?></option><?php endforeach; ?></select><label class="form-label mt-2" for="note_body">متن</label><textarea id="note_body" name="body" class="form-control" maxlength="20000" required></textarea><?php if (Auth::can('consultations.view_internal_notes')): ?><label class="form-check mt-2"><input class="form-check-input" type="checkbox" name="is_internal" value="1"> یادداشت داخلی</label><?php endif; ?><button class="btn btn-primary mt-3">ثبت بررسی</button></form>
 <?php endif; ?></div></div>
+<?php if (Auth::can('consultations.update') && !in_array($case['status'], ['resolved','closed','cancelled'], true)): ?>
+<div class="card mt-3"><div class="card-header">ویرایش اطلاعات پرونده</div><div class="card-body"><p class="small text-muted">شخص و مزرعه از این فرم قابل تغییر نیستند.</p>
+<form method="post" action="<?= e(url('consultations/'.$case['id'].'/update')) ?>"><?= csrf_field() ?><input type="hidden" name="version" value="<?= e(ConsultationService::detailsVersion($case)) ?>">
+<label class="form-label" for="edit_title">عنوان</label><input id="edit_title" name="title" class="form-control" value="<?= e($case['title']) ?>" maxlength="255" required>
+<label class="form-label mt-2" for="edit_description">شرح مسئله</label><textarea id="edit_description" name="description" class="form-control" maxlength="20000" required><?= e($case['description']) ?></textarea>
+<?php foreach (['request_type' => ['نوع', ConsultationService::TYPES], 'source' => ['کانال', ConsultationService::SOURCES], 'priority' => ['اولویت', ConsultationService::PRIORITIES]] as $field => [$label, $options]): ?>
+<label class="form-label mt-2" for="edit_<?= e($field) ?>"><?= e($label) ?></label><select id="edit_<?= e($field) ?>" name="<?= e($field) ?>" class="form-select" required><?php foreach ($options as $key => $option): ?><option value="<?= e($key) ?>" <?= selected($case[$field], $key) ?>><?= e($option) ?></option><?php endforeach; ?></select>
+<?php endforeach; ?><button class="btn btn-primary mt-3">ذخیره تغییرات</button></form></div></div>
+<?php endif; ?>
