@@ -8,8 +8,11 @@ final class NotificationService
     public function generateCheckReminders(): int
     {
         $db = App::db();
-        $days = array_filter(array_map('intval', explode(',', (string) ($db->value("SELECT setting_value FROM settings WHERE setting_key='check_reminder_days'") ?: '7,3,1,0'))), fn($day) => $day >= 0);
-        $overdue = (bool) (int) ($db->value("SELECT setting_value FROM settings WHERE setting_key='check_overdue_reminder'") ?: 1);
+        $configuredDays = $db->value("SELECT setting_value FROM settings WHERE setting_key='check_reminder_days'");
+        $configuredOverdue = $db->value("SELECT setting_value FROM settings WHERE setting_key='check_overdue_reminder'");
+        // The string '0' is a valid setting, not a missing value.
+        $days = array_filter(array_map('intval', explode(',', (string) (($configuredDays === false || $configuredDays === null || $configuredDays === '') ? '7,3,1,0' : $configuredDays))), fn($day) => $day >= 0);
+        $overdue = (bool) (int) (($configuredOverdue === false || $configuredOverdue === null || $configuredOverdue === '') ? 1 : $configuredOverdue);
         $checks = $db->select("SELECT c.*, p.display_name party_name FROM checks c JOIN parties p ON p.id=c.party_id WHERE c.status IN ('registered','pending')");
         $created = 0;
         foreach ($checks as $check) {
@@ -29,7 +32,9 @@ final class NotificationService
                 'entity_id' => $check['id'], 'due_at' => $check['due_date'] . ' 09:00:00',
                 'event_key' => $eventKey, 'created_at' => now(),
             ]);
-            $users = $db->select("SELECT DISTINCT u.id FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN role_permissions rp ON rp.role_id=ur.role_id JOIN permissions p ON p.id=rp.permission_id WHERE u.is_active=1 AND p.code IN ('*','checks.view','notifications.view')");
+            // A panel notification contains check details: viewing notifications
+            // alone must not grant access to financial information.
+            $users = $db->select("SELECT u.id FROM users u WHERE u.is_active=1 AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id=ur.role_id JOIN permissions p ON p.id=rp.permission_id WHERE ur.user_id=u.id AND p.code IN ('*','checks.view')) AND EXISTS (SELECT 1 FROM user_roles ur JOIN role_permissions rp ON rp.role_id=ur.role_id JOIN permissions p ON p.id=rp.permission_id WHERE ur.user_id=u.id AND p.code IN ('*','notifications.view'))");
             foreach ($users as $user) {
                 $db->execute('INSERT IGNORE INTO notification_recipients (notification_id, user_id) VALUES (?,?)', [$notificationId, $user['id']]);
             }

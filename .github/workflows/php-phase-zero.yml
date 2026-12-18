@@ -118,6 +118,8 @@ jobs:
             printf '::error::%s\n' "$(printf '%s' "$output" | tail -c 1600 | tr '\n\r' '  ')"
           fi
           exit "$result"
+      - name: Test check reminder settings and recipients
+        run: php tests/integration/check_reminders_mysql.php
       - name: Test consultation creation on MySQL
         run: |
           set +e
