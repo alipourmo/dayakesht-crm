@@ -65,7 +65,7 @@ final class ConsultationService
 
     public function addNote(int $id, string $type, string $body, bool $internal): int
     {
-        if (!Auth::can('consultations.edit')) throw new \DomainException('شما مجوز ثبت بررسی مشاوره را ندارید.');
+        if (!Auth::can('consultations.view') || !Auth::can('consultations.edit')) throw new \DomainException('شما مجوز ثبت بررسی مشاوره را ندارید.');
         if ($internal && !Auth::can('consultations.view_internal_notes')) throw new \DomainException('ثبت یادداشت داخلی نیازمند مجوز جداگانه است.');
         $body = trim($body);
         if ($id < 1 || !isset(self::NOTE_TYPES[$type]) || $body === '' || mb_strlen($body) > 20000) throw new InvalidArgumentException('نوع یا متن یادداشت معتبر نیست.');

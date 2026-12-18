@@ -43,8 +43,12 @@ try {
     $grant('consultations.manage_status');
     $grant('consultations.assign');
     try { $service->assign($id, $user); throw new RuntimeException('Expert without view permission was accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
-    $grant('consultations.view');
     $grant('consultations.edit');
+    try { $service->addNote($id, 'note', 'No view access', false); throw new RuntimeException('Note without view access accepted'); } catch (DomainException $e) { /* expected */ }
+    $grant('consultations.view');
+    foreach ([['invalid', 'text'], ['note', '   '], ['note', str_repeat('a', 20001)]] as [$type, $body]) {
+        try { $service->addNote($id, $type, $body, false); throw new RuntimeException('Invalid note accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    }
     $service->addNote($id, 'recommendation', 'Public recommendation', false);
     try { $service->addNote($id, 'note', 'Private note', true); throw new RuntimeException('Unauthorized internal note was accepted'); } catch (DomainException $e) { /* expected */ }
     $grant('consultations.view_internal_notes');
@@ -65,6 +69,9 @@ try {
     $service->changeStatus($id, 'follow_up');
     $service->changeStatus($id, 'closed');
     try { $service->assign($id, null); throw new RuntimeException('Final case assignment was modified'); } catch (InvalidArgumentException $e) { /* expected */ }
+    try { $service->addNote($id, 'follow_up', 'After closure', false); throw new RuntimeException('Note added to final case'); } catch (InvalidArgumentException $e) { /* expected */ }
+    if ((int) $db->value('SELECT COUNT(*) FROM consultation_notes WHERE consultation_id = ?', [$id]) !== 2) throw new RuntimeException('Rejected note was persisted');
+    if ((int) $db->value('SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ? AND action = ?', ['consultation', $id, 'add_note']) !== 2) throw new RuntimeException('Note audit missing or rejected operation audited');
     if ((int) $db->value('SELECT COUNT(*) FROM consultation_status_history WHERE consultation_id = ?', [$id]) !== 5) throw new RuntimeException('Incorrect status history');
     if ($db->value('SELECT status FROM consultations WHERE id = ?', [$id]) !== 'closed') throw new RuntimeException('Status not updated');
     if ((int) $db->value('SELECT COUNT(*) FROM journal_entries') !== $journalBefore) throw new RuntimeException('Status change created financial journal');
