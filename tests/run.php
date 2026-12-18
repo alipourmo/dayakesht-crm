@@ -96,5 +96,14 @@ test('Invoice rejects invalid discount and zero total', function () {
     assertTrueValue($thrown, 'zero invoice must fail');
 });
 
+test('Attachment access requires a known entity and matching permission', function () {
+    $allowFarm = fn(string $permission): bool => $permission === 'farms.view';
+    assertTrueValue(\Dayakesht\Services\AttachmentAccessPolicy::allows('farm', $allowFarm));
+    assertTrueValue(\Dayakesht\Services\AttachmentAccessPolicy::allows('farm_activity', $allowFarm));
+    assertTrueValue(!\Dayakesht\Services\AttachmentAccessPolicy::allows('expense', $allowFarm));
+    assertTrueValue(!\Dayakesht\Services\AttachmentAccessPolicy::allows('unknown', fn() => true));
+    assertTrueValue(!\Dayakesht\Services\AttachmentAccessPolicy::allows('', fn() => true));
+});
+
 echo "\n{$tests} tests, " . count($failures) . " failure(s).\n";
 exit($failures ? 1 : 0);
