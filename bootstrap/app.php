@@ -3,7 +3,7 @@ $basePath = dirname(__DIR__);
 if (is_file($basePath . '/vendor/autoload.php')) {
     require $basePath . '/vendor/autoload.php';
 }
-require $basePath . '/app/Core/helpers.php';
+require_once $basePath . '/app/Core/helpers.php';
 
 spl_autoload_register(function (string $class) use ($basePath): void {
     $prefix = 'Dayakesht\\';
