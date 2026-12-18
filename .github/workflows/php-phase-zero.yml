@@ -10,6 +10,7 @@ on:
       - 'database/**'
       - 'tests/**'
       - 'composer.json'
+      - 'composer.lock'
       - '.github/workflows/php-phase-zero.yml'
   pull_request:
     paths:
@@ -19,6 +20,7 @@ on:
       - 'database/**'
       - 'tests/**'
       - 'composer.json'
+      - 'composer.lock'
       - '.github/workflows/php-phase-zero.yml'
 
 permissions:
@@ -57,8 +59,13 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: pdo_mysql, mbstring
+          extensions: pdo_mysql, mbstring, dom, xml, zip, gd
           coverage: none
+      - name: Install locked dependencies and audit
+        run: |
+          composer validate --no-check-publish
+          composer install --no-interaction --no-progress --prefer-dist
+          composer audit --no-interaction
       - name: Run unit tests
         run: composer test
       - name: Migrate empty disposable database and verify idempotency
