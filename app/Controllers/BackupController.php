@@ -33,22 +33,45 @@ final class BackupController extends Controller
 
     public function restore(): void
     {
+        $temporary = null;
+        $error = null;
+        $restored = false;
         try {
+            $confirmation = $_POST['confirmation'] ?? null;
+            if (!is_string($confirmation) || $confirmation !== 'بازیابی') throw new \RuntimeException('عبارت تأیید بازیابی صحیح نیست.');
             $service = new BackupService();
-            $path = null;
-            if (!empty($_FILES['backup']['tmp_name'])) {
-                if (!is_uploaded_file($_FILES['backup']['tmp_name']) || $_FILES['backup']['size'] > 100 * 1024 * 1024) throw new \RuntimeException('فایل پشتیبان نامعتبر است.');
-                $name = 'uploaded-' . date('Ymd-His') . '-' . bin2hex(random_bytes(3)) . '.sql';
-                $path = dirname(__DIR__, 2) . '/storage/exports/' . $name;
-                move_uploaded_file($_FILES['backup']['tmp_name'], $path);
+            $upload = $_FILES['backup'] ?? null;
+            if ($upload !== null && (!is_array($upload) || !is_int($upload['error'] ?? null))) throw new \RuntimeException('فایل پشتیبان نامعتبر است.');
+            $uploadError = $upload['error'] ?? UPLOAD_ERR_NO_FILE;
+            if ($uploadError !== UPLOAD_ERR_NO_FILE) {
+                if ($uploadError !== UPLOAD_ERR_OK || !is_string($upload['tmp_name'] ?? null) || !is_int($upload['size'] ?? null) || $upload['size'] < 1 || $upload['size'] > 100 * 1024 * 1024 || !is_uploaded_file($upload['tmp_name'])) throw new \RuntimeException('بارگذاری فایل پشتیبان ناموفق یا نامعتبر است.');
+                $directory = dirname(__DIR__, 2) . '/storage/exports';
+                if (!is_dir($directory) && !@mkdir($directory, 0750, true) && !is_dir($directory)) throw new \RuntimeException('ایجاد پوشه پشتیبان ناموفق بود.');
+                $directory = realpath($directory);
+                if ($directory === false) throw new \RuntimeException('پوشه پشتیبان معتبر نیست.');
+                $temporary = tempnam($directory, '.restore-upload-');
+                if ($temporary === false) { $temporary = null; throw new \RuntimeException('ایجاد فایل موقت ناموفق بود.'); }
+                if (dirname($temporary) !== $directory) throw new \RuntimeException('ایجاد فایل موقت در پوشه پشتیبان ناموفق بود.');
+                $oldUmask = umask(0077);
+                try { $moved = move_uploaded_file($upload['tmp_name'], $temporary); } finally { umask($oldUmask); }
+                if (!$moved || !chmod($temporary, 0600)) throw new \RuntimeException('انتقال امن فایل پشتیبان ناموفق بود.');
+                $path = $temporary;
             } else {
-                $path = $service->pathFor((string) ($_POST['file'] ?? ''));
+                $file = $_POST['file'] ?? '';
+                if (!is_string($file)) throw new \RuntimeException('نام فایل پشتیبان معتبر نیست.');
+                $path = $service->pathFor($file);
             }
-            $pre = $service->restore($path, (string) ($_POST['confirmation'] ?? ''));
+            $pre = $service->restore($path, $confirmation);
+            $restored = true;
             (new AuditService())->log('restore', 'database', null, null, ['pre_restore_backup' => basename($pre)], 'بازیابی پایگاه داده');
-            $this->success('بازیابی انجام شد. یک نسخه پشتیبان خودکار پیش از بازیابی نگهداری شد.', 'backups');
         } catch (Throwable $e) {
-            $this->fail($e->getMessage(), 'backups');
+            $error = ($restored ? 'بازیابی انجام شد اما ثبت حسابرسی ناموفق بود. ' : '') . $e->getMessage();
+        } finally {
+            if (is_string($temporary) && is_file($temporary) && !@unlink($temporary)) {
+                $error = ($error ? $error . ' ' : ($restored ? 'بازیابی انجام شد. ' : '')) . 'حذف فایل موقت ناموفق بود؛ مسئول سامانه باید فایل ' . basename($temporary) . ' را بررسی کند.';
+            }
         }
+        if ($error !== null) $this->fail($error, 'backups');
+        $this->success('بازیابی انجام شد. یک نسخه پشتیبان خودکار پیش از بازیابی نگهداری شد.', 'backups');
     }
 }

@@ -81,6 +81,14 @@ def multipart(csrf, content, filename):
               content, f'\r\n--{boundary}--\r\n'.encode()]
     return b''.join(chunks), {'Content-Type': 'multipart/form-data; boundary=' + boundary}
 
+def backup_multipart(csrf, confirmation, content):
+    boundary = 'backupTestBoundary72641'
+    chunks = [f'--{boundary}\r\nContent-Disposition: form-data; name="_token"\r\n\r\n{csrf}\r\n'.encode(),
+              f'--{boundary}\r\nContent-Disposition: form-data; name="confirmation"\r\n\r\n{confirmation}\r\n'.encode(),
+              f'--{boundary}\r\nContent-Disposition: form-data; name="backup"; filename="fixture.sql"\r\nContent-Type: application/sql\r\n\r\n'.encode(),
+              content, f'\r\n--{boundary}--\r\n'.encode()]
+    return b''.join(chunks), {'Content-Type': 'multipart/form-data; boundary=' + boundary}
+
 server = None
 try:
     with socket.socket() as listener:
@@ -122,6 +130,32 @@ try:
         assert status == 200 and b'FOLLOWUP-QUEUE-HTTP' in queue_page
         assert fixture['internal_marker'].encode() not in queue_page
         assert b'FOLLOWUP-QUEUE-HTTP' not in request(manager, queue_path + '?status=done')[1]
+        # Only inert or invalid SQL is uploaded: no production data or destructive
+        # restore. Inspect the actual workspace directory for leaked temporary files.
+        backup_manager = client()
+        backup_csrf, _ = login(backup_manager, fixture['users']['backup_manager'], '/backups')
+        exports = ROOT / 'storage' / 'exports'
+        uploads_before = set(exports.glob('.restore-upload-*')) | set(exports.glob('uploaded-*.sql'))
+        backups_before = set(exports.glob('dayakesht-*.sql'))
+        try:
+            upload, headers = backup_multipart(csrf, 'بازیابی', b'invalid signature')
+            assert request(allowed, '/backups/restore', upload, headers)[0] == 403
+            upload, headers = backup_multipart('', 'بازیابی', b'invalid signature')
+            assert request(backup_manager, '/backups/restore', upload, headers)[0] == 419
+            upload, headers = backup_multipart(backup_csrf, 'incorrect', b'invalid signature')
+            assert request(backup_manager, '/backups/restore', upload, headers)[0] == 302
+            assert 'عبارت تأیید بازیابی صحیح نیست'.encode() in request(backup_manager, '/backups')[1]
+            upload, headers = backup_multipart(backup_csrf, 'بازیابی', b'invalid signature')
+            assert request(backup_manager, '/backups/restore', upload, headers)[0] == 302
+            assert 'امضای فایل پشتیبان'.encode() in request(backup_manager, '/backups')[1]
+            upload, headers = backup_multipart(backup_csrf, 'بازیابی', b'-- DAYAKESHT BACKUP\nTHIS IS INVALID SQL;\n')
+            assert request(backup_manager, '/backups/restore', upload, headers)[0] == 302
+            assert 'ممکن است بخشی از داده‌ها تغییر کرده باشد'.encode() in request(backup_manager, '/backups')[1]
+            assert len(set(exports.glob('dayakesht-*.sql')) - backups_before) == 1
+            assert (set(exports.glob('.restore-upload-*')) | set(exports.glob('uploaded-*.sql'))) == uploads_before
+        finally:
+            for generated in set(exports.glob('dayakesht-*.sql')) - backups_before:
+                generated.unlink()
         sample_client = client()
         sample_csrf, sample_page = login(sample_client, fixture['users']['sample'], case_path)
         sample_form = urllib.parse.urlencode({'_token': sample_csrf, 'sample_type': 'soil', 'description': 'SAMPLE-HTTP-MARKER', 'collected_on': '1403/01/01'}).encode()
