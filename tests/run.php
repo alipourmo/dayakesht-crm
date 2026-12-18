@@ -146,6 +146,26 @@ test('Exact rial arithmetic agrees with independently generated integer referenc
     foreach ($vectors['ratios'] as $v) {
         foreach (['floor', 'half_up'] as $mode) assertSameValue((int) $v[$mode], \Dayakesht\Services\ExactRialMath::proportion((int) $v['rials'], (int) $v['numerator'], (int) $v['denominator'], $mode), 'ratio mode=' . $mode);
     }
+    foreach ($vectors['conversions'] as $v) {
+        assertSameValue((int) $v['rials'], \Dayakesht\Services\ExactRialMath::tomanToRialsRounded($v['toman']), 'toman=' . $v['toman']);
+    }
+});
+
+test('Exact signed toman conversion handles rounding, exponent and BIGINT boundaries', function () {
+    $convert = fn(string $s): int => \Dayakesht\Services\ExactRialMath::tomanToRialsRounded($s);
+    assertSameValue(9007199254740993, $convert('900719925474099.3'));
+    assertSameValue(1, $convert('0.05')); assertSameValue(-1, $convert('-0.05'));
+    assertSameValue(1000, $convert('1e2')); assertSameValue(0, $convert('1e-100000'));
+    assertSameValue(PHP_INT_MAX, $convert('922337203685477580.7'));
+    assertSameValue(PHP_INT_MIN, $convert('-922337203685477580.8'));
+    foreach (['1e100000', '922337203685477580.75', '-922337203685477580.9'] as $value) {
+        $thrown = false; try { $convert($value); } catch (OverflowException) { $thrown = true; }
+        assertTrueValue($thrown, 'conversion overflow accepted');
+    }
+    foreach (['', '1e', '--1', 'NaN', str_repeat('9', 257)] as $value) {
+        $thrown = false; try { $convert($value); } catch (InvalidArgumentException) { $thrown = true; }
+        assertTrueValue($thrown, 'invalid conversion accepted');
+    }
 });
 
 test('Exact rial arithmetic rejects invalid scales, negative inputs and overflow', function () {

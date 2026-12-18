@@ -5,8 +5,8 @@ use InvalidArgumentException;
 use OverflowException;
 
 /**
- * Standalone non-negative exact arithmetic primitives. Not yet used for posting.
- * Rounding is explicit at each call; strings avoid float and intermediate overflow.
+ * Exact arithmetic primitives with explicit rounding and bounded 64-bit output.
+ * Quantity and proportion methods are non-negative; signed conversion is separate.
  */
 final class ExactRialMath
 {
@@ -32,6 +32,34 @@ final class ExactRialMath
         return self::toInt(self::normalize($parts[1] . ($parts[2] ?? '0')));
     }
 
+    /** Exact half-away-from-zero conversion of numeric toman strings, including exponent notation. */
+    public static function tomanToRialsRounded(string $toman): int
+    {
+        if (strlen($toman) > 256 || !preg_match('/\A([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?\z/D', $toman, $parts, PREG_UNMATCHED_AS_NULL)) {
+            throw new InvalidArgumentException('مبلغ تومان معتبر نیست.');
+        }
+        $negative = $parts[1] === '-';
+        $integer = $parts[2] ?? '0';
+        $fraction = $parts[3] ?? $parts[4] ?? '';
+        $digits = self::normalize($integer . $fraction);
+        if ($digits === '0') return 0;
+        $exponentText = $parts[5] ?? '0';
+        $exponentMagnitude = ltrim(ltrim($exponentText, '+-'), '0');
+        // Inputs are capped, so an exponent of this magnitude is unambiguously
+        // either far below half a rial or above signed BIGINT range.
+        $exponent = strlen($exponentMagnitude) > 4 ? (str_starts_with($exponentText, '-') ? -10000 : 10000) : (int) $exponentText;
+        $shift = 1 + $exponent - strlen($fraction);
+        if ($shift >= 0) {
+            if (strlen($digits) + $shift > 19) throw new OverflowException('مبلغ از محدوده پشتیبانی‌شده خارج است.');
+            $absolute = self::normalize($digits . str_repeat('0', $shift));
+        } else {
+            $places = -$shift;
+            if ($places > strlen($digits)) return 0;
+            $absolute = self::roundedDigits($digits, '1' . str_repeat('0', $places), 'half_up');
+        }
+        return self::toSignedInt($absolute, $negative);
+    }
+
     public static function addRials(int $left, int $right): int
     {
         if ($left < 0 || $right < 0) throw new InvalidArgumentException('مبلغ منفی مجاز نیست.');
@@ -40,10 +68,15 @@ final class ExactRialMath
 
     private static function roundedRatio(string $numerator, string $denominator, string $rounding): int
     {
+        return self::toInt(self::roundedDigits($numerator, $denominator, $rounding));
+    }
+
+    private static function roundedDigits(string $numerator, string $denominator, string $rounding): string
+    {
         if (!in_array($rounding, ['floor', 'half_up'], true)) throw new InvalidArgumentException('روش گردکردن معتبر نیست.');
         [$quotient, $remainder] = self::divide($numerator, $denominator);
         if ($rounding === 'half_up' && self::compare(self::multiply($remainder, '2'), $denominator) >= 0) $quotient = self::add($quotient, '1');
-        return self::toInt($quotient);
+        return $quotient;
     }
 
     private static function normalize(string $value): string
@@ -114,7 +147,16 @@ final class ExactRialMath
 
     private static function toInt(string $value): int
     {
-        if (PHP_INT_SIZE !== 8 || self::compare($value, (string) PHP_INT_MAX) > 0) throw new OverflowException('مبلغ از محدوده پشتیبانی‌شده خارج است.');
-        return (int) $value;
+        return self::toSignedInt($value, false);
+    }
+
+    private static function toSignedInt(string $value, bool $negative): int
+    {
+        if (PHP_INT_SIZE !== 8) throw new OverflowException('مبلغ از محدوده پشتیبانی‌شده خارج است.');
+        $limit = $negative ? '9223372036854775808' : (string) PHP_INT_MAX;
+        $comparison = self::compare($value, $limit);
+        if ($comparison > 0) throw new OverflowException('مبلغ از محدوده پشتیبانی‌شده خارج است.');
+        if ($negative && $comparison === 0) return PHP_INT_MIN;
+        return $negative ? -(int) $value : (int) $value;
     }
 }

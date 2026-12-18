@@ -24,7 +24,23 @@ def vectors() -> dict:
         numerator = number(f'numerator:{i}', denominator + 1)
         product = rials * numerator
         ratios.append({'rials': str(rials), 'numerator': str(numerator), 'denominator': str(denominator), 'floor': str(product // denominator), 'half_up': str((2 * product + denominator) // (2 * denominator))})
-    return {'quantities': quantities, 'ratios': ratios}
+    conversions = []
+    for i in range(120):
+        mantissa = number(f'mantissa:{i}', 9 * 10**12)
+        places = number(f'places:{i}', 7)
+        exponent = number(f'exponent:{i}', 11) - 5
+        negative = bool(number(f'sign:{i}', 2))
+        whole, fraction = divmod(mantissa, 10**places)
+        decimal = str(whole) + (f'.{fraction:0{places}d}' if places else '')
+        value = ('-' if negative else '') + decimal + f'e{exponent:+d}'
+        shift = 1 + exponent - places
+        if shift >= 0:
+            result = mantissa * 10**shift
+        else:
+            denominator = 10**(-shift)
+            result = (mantissa * 2 + denominator) // (2 * denominator)
+        conversions.append({'toman': value, 'rials': str(-result if negative else result)})
+    return {'quantities': quantities, 'ratios': ratios, 'conversions': conversions}
 
 
 def main() -> None:
