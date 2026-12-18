@@ -164,7 +164,10 @@ final class InvoiceService
             if (!$invoice || !in_array($invoice['status'], ['issued','partial','paid'], true)) {
                 throw new RuntimeException('این فاکتور قابل لغو نیست.');
             }
-            $amounts = $this->amounts($invoiceId);
+            // A surrounding REPEATABLE READ transaction may have an older
+            // snapshot than the invoice lock. Cancellation must see current
+            // committed receipts and credit notes before reversing the ledger.
+            $amounts = $this->amounts($invoiceId, true);
             if ($amounts['allocated'] > 0) {
                 throw new RuntimeException('فاکتور دارای دریافت است؛ ابتدا دریافت‌ها را با سند اصلاحی برگردانید.');
             }

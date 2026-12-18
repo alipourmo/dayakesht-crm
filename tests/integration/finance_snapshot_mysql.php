@@ -6,7 +6,7 @@ $_SESSION = [];
 $payments = new \Dayakesht\Services\PaymentService();
 $invoices = new \Dayakesht\Services\InvoiceService();
 
-if (in_array(($argv[1] ?? ''), ['worker', 'eligibility', 'race', 'credit-race', 'payout-race'], true)) {
+if (in_array(($argv[1] ?? ''), ['worker', 'eligibility', 'race', 'credit-race', 'payout-race', 'cancel-receipt', 'cancel-credit', 'race-cancel'], true)) {
     if (count($argv) !== 4 || !ctype_digit($argv[2]) || !ctype_digit($argv[3])) exit(2);
     if ($db->value('SELECT @@transaction_isolation') !== 'REPEATABLE-READ') throw new RuntimeException('Expected MySQL REPEATABLE READ');
     $db->pdo()->beginTransaction();
@@ -21,6 +21,8 @@ if (in_array(($argv[1] ?? ''), ['worker', 'eligibility', 'race', 'credit-race', 
             $invoices->creditNote((int) $argv[3], 60000, 'Concurrent disposable test');
         } elseif ($argv[1] === 'payout-race') {
             (new \Dayakesht\Services\CommissionService())->payout((int) $argv[2], 6000, ['method' => 'cash', 'payment_date' => '2026-01-03 12:00:00']);
+        } elseif (in_array($argv[1], ['cancel-receipt', 'cancel-credit', 'race-cancel'], true)) {
+            $invoices->cancel((int) $argv[3], 'Disposable stale cancellation');
         } else {
             $payments->post((int) $argv[2]);
         }
@@ -31,8 +33,13 @@ if (in_array(($argv[1] ?? ''), ['worker', 'eligibility', 'race', 'credit-race', 
         echo "REJECTED\n";
     } catch (PDOException $e) {
         if ($db->pdo()->inTransaction()) $db->pdo()->rollBack();
-        if (!in_array($argv[1], ['race', 'credit-race', 'payout-race'], true) || $e->getCode() !== '40001') throw $e;
+        if (!in_array($argv[1], ['race', 'credit-race', 'payout-race', 'race-cancel'], true) || $e->getCode() !== '40001') throw $e;
         echo "DEADLOCK\n";
+    } catch (RuntimeException $e) {
+        if ($db->pdo()->inTransaction()) $db->pdo()->rollBack();
+        $expected = in_array($argv[1], ['cancel-receipt', 'race-cancel'], true) ? 'فاکتور دارای دریافت است' : ($argv[1] === 'cancel-credit' ? 'برای فاکتور سند اعتباری ثبت شده است' : null);
+        if ($expected === null || !str_contains($e->getMessage(), $expected)) throw $e;
+        echo "REJECTED\n";
     }
     exit;
 }
@@ -233,6 +240,70 @@ try {
     $journal = $db->one('SELECT SUM(debit) debit, SUM(credit) credit FROM journal_lines WHERE journal_entry_id = ?', [$payout['journal_entry_id']]);
     if ((int) $journal['debit'] !== 6000 || (int) $journal['credit'] !== 6000) throw new RuntimeException('Concurrent payout journal incorrect');
     echo "PASS: concurrent payouts leave one payment and correct commission balance\n";
+} finally {
+    foreach ($workers as $worker) if (is_resource($worker['proc'])) { proc_terminate($worker['proc']); proc_close($worker['proc']); }
+}
+
+// Cancellation in an already-open snapshot must see receipts and credit notes
+// committed after that snapshot, before any reversing journal is posted.
+foreach (['cancel-receipt', 'cancel-credit'] as $cancelMode) {
+    $cancelInvoice = $invoices->createDraft(['party_id' => $party, 'channel' => 'direct', 'partner_id' => null, 'issue_date' => '2026-01-01', 'due_date' => null], [['title' => 'Stale cancellation ' . $cancelMode, 'quantity' => '1', 'unit_price' => 100000]]);
+    $invoices->issue($cancelInvoice, 1);
+    $cancelReceipt = $cancelMode === 'cancel-receipt' ? $payments->createReceipt(['party_id' => $party, 'amount' => 40000, 'method' => 'cash', 'payment_date' => '2026-01-01 12:00:00'], [$cancelInvoice => 40000]) : 0;
+    $proc = proc_open([PHP_BINARY, __FILE__, $cancelMode, (string) $cancelReceipt, (string) $cancelInvoice], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($proc)) throw new RuntimeException('Could not start cancellation worker');
+    stream_set_timeout($pipes[1], 30);
+    try {
+        if (trim((string) fgets($pipes[1])) !== 'READY') throw new RuntimeException('Cancellation snapshot not ready');
+        if ($cancelMode === 'cancel-receipt') $payments->post($cancelReceipt);
+        else $invoices->creditNote($cancelInvoice, 40000, 'Disposable stale cancellation credit');
+        fwrite($pipes[0], "GO\n"); fclose($pipes[0]);
+        $out = trim((string) stream_get_contents($pipes[1])); $err = stream_get_contents($pipes[2]);
+        fclose($pipes[1]); fclose($pipes[2]);
+        $exit = proc_close($proc); $proc = null;
+        if ($exit !== 0 || $out !== 'REJECTED') throw new RuntimeException("Stale $cancelMode did not reject: $out $err");
+        $cancelAmounts = $invoices->amounts($cancelInvoice);
+        if ($db->value('SELECT status FROM invoices WHERE id = ?', [$cancelInvoice]) !== 'partial' || $cancelAmounts['due'] !== 60000 || $cancelAmounts['allocated'] !== ($cancelMode === 'cancel-receipt' ? 40000 : 0) || $cancelAmounts['credited'] !== ($cancelMode === 'cancel-credit' ? 40000 : 0)) throw new RuntimeException("Incorrect balances after $cancelMode");
+        if ((int) $db->value('SELECT COUNT(*) FROM journal_entries WHERE event_key = ?', ['invoice:' . $cancelInvoice . ':cancel']) !== 0) throw new RuntimeException('Stale cancellation posted a reversal');
+        echo "PASS: $cancelMode stale snapshot rejected without reversal\n";
+    } finally {
+        if (is_resource($proc)) { proc_terminate($proc); proc_close($proc); }
+    }
+}
+
+// Receipt posting and cancellation compete for the same invoice. Exactly one
+// operation may commit; deadlock victims must leave no partial ledger entry.
+$raceCancelInvoice = $invoices->createDraft(['party_id' => $party, 'channel' => 'direct', 'partner_id' => null, 'issue_date' => '2026-01-01', 'due_date' => null], [['title' => 'Receipt versus cancellation', 'quantity' => '1', 'unit_price' => 100000]]);
+$invoices->issue($raceCancelInvoice, 1);
+$raceCancelPayment = $payments->createReceipt(['party_id' => $party, 'amount' => 40000, 'method' => 'cash', 'payment_date' => '2026-01-01 12:00:00'], [$raceCancelInvoice => 40000]);
+$workers = [];
+try {
+    foreach (['race', 'race-cancel'] as $mode) {
+        $proc = proc_open([PHP_BINARY, __FILE__, $mode, (string) $raceCancelPayment, (string) $raceCancelInvoice], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (!is_resource($proc)) throw new RuntimeException('Could not start receipt-cancellation worker');
+        stream_set_timeout($pipes[1], 30);
+        $workers[] = ['proc' => $proc, 'pipes' => $pipes];
+    }
+    foreach ($workers as $worker) if (trim((string) fgets($worker['pipes'][1])) !== 'READY') throw new RuntimeException('Receipt-cancellation worker not ready');
+    foreach ($workers as $worker) { fwrite($worker['pipes'][0], "GO\n"); fclose($worker['pipes'][0]); }
+    $outcomes = [];
+    foreach ($workers as &$worker) {
+        $out = trim((string) stream_get_contents($worker['pipes'][1])); $err = stream_get_contents($worker['pipes'][2]);
+        fclose($worker['pipes'][1]); fclose($worker['pipes'][2]);
+        $exit = proc_close($worker['proc']); $worker['proc'] = null;
+        if ($exit !== 0 || !in_array($out, ['POSTED', 'REJECTED', 'DEADLOCK'], true)) throw new RuntimeException("Unexpected receipt-cancellation result: $out $err");
+        $outcomes[] = $out;
+    }
+    unset($worker);
+    if (count(array_filter($outcomes, fn($result) => $result === 'POSTED')) !== 1) throw new RuntimeException('Receipt-cancellation race must commit exactly one operation');
+    $cancelled = $outcomes[1] === 'POSTED';
+    $invoiceState = $db->value('SELECT status FROM invoices WHERE id = ?', [$raceCancelInvoice]);
+    $paymentState = $db->value('SELECT status FROM payments WHERE id = ?', [$raceCancelPayment]);
+    $cancelJournals = (int) $db->value('SELECT COUNT(*) FROM journal_entries WHERE event_key = ?', ['invoice:' . $raceCancelInvoice . ':cancel']);
+    $paymentJournals = (int) $db->value('SELECT COUNT(*) FROM journal_entries WHERE event_key = ?', ['payment:' . $raceCancelPayment . ':post']);
+    $balance = $invoices->amounts($raceCancelInvoice);
+    if ($cancelled ? ($invoiceState !== 'cancelled' || $paymentState !== 'draft' || $cancelJournals !== 1 || $paymentJournals !== 0 || $balance['allocated'] !== 0) : ($invoiceState !== 'partial' || $paymentState !== 'posted' || $cancelJournals !== 0 || $paymentJournals !== 1 || $balance['allocated'] !== 40000 || $balance['due'] !== 60000)) throw new RuntimeException('Receipt-cancellation race left inconsistent state');
+    echo "PASS: concurrent receipt versus cancellation has one consistent winner\n";
 } finally {
     foreach ($workers as $worker) if (is_resource($worker['proc'])) { proc_terminate($worker['proc']); proc_close($worker['proc']); }
 }
