@@ -122,3 +122,5 @@ jobs:
             printf '::error::%s\n' "$(printf '%s' "$output" | tail -c 1600 | tr '\n\r' '  ')"
           fi
           exit "$result"
+      - name: Test isolated manual private-file restore
+        run: python3 tests/integration/private_file_restore.py
