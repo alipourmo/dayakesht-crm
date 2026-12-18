@@ -31,6 +31,16 @@ final class ConsultationController extends Controller
         $this->success('پرونده مشاوره ثبت شد.', 'consultations/' . $id);
     }
 
+    public function changeStatus(int $id): void
+    {
+        try {
+            (new ConsultationService())->changeStatus($id, (string) ($_POST['status'] ?? ''), (string) ($_POST['note'] ?? ''));
+        } catch (InvalidArgumentException|\DomainException $e) {
+            $this->fail($e->getMessage(), 'consultations/' . $id);
+        }
+        $this->success('وضعیت پرونده به‌روزرسانی شد.', 'consultations/' . $id);
+    }
+
     public function show(int $id): void
     {
         $case = $this->db()->one('SELECT c.*, p.display_name party_name, f.name farm_name FROM consultations c JOIN parties p ON p.id = c.party_id LEFT JOIN farms f ON f.id = c.farm_id WHERE c.id = ?', [$id]);

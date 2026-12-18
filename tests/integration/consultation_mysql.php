@@ -23,8 +23,36 @@ try {
     try { $service->create($data); throw new RuntimeException('Unknown farm was accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     $data['farm_id'] = null; $data['request_type'] = 'invalid';
     try { $service->create($data); throw new RuntimeException('Invalid request type was accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
+    $other = $db->insert('parties', ['name' => 'Other farmer', 'created_at' => now()]);
+    $otherFarm = $db->insert('farms', ['party_id' => $other, 'name' => 'Other farm', 'created_at' => now()]);
+    $data['request_type'] = 'disease'; $data['farm_id'] = $otherFarm;
+    try { $service->create($data); throw new RuntimeException('Another party farm was accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     if ((int) $db->value('SELECT COUNT(*) FROM consultations WHERE party_id = ?', [$party]) !== 1) throw new RuntimeException('Invalid input created a case');
-    echo "PASS: consultation creation, validation, history, audit and no financial entries\n";
+
+    $tag = bin2hex(random_bytes(5));
+    $user = $db->insert('users', ['name' => 'Test expert', 'username' => 'consult_' . $tag, 'password_hash' => 'not-a-login-password', 'created_at' => now()]);
+    $role = $db->insert('roles', ['code' => 'consult_' . $tag, 'name' => 'Test expert', 'created_at' => now()]);
+    $db->insert('user_roles', ['user_id' => $user, 'role_id' => $role]);
+    $_SESSION = ['user_id' => $user];
+    try { $service->changeStatus($id, 'reviewing'); throw new RuntimeException('Missing status permission was accepted'); } catch (DomainException $e) { /* expected */ }
+    $grant = function (string $code) use ($db, $role): void {
+        $permission = (int) $db->value('SELECT id FROM permissions WHERE code = ?', [$code]);
+        if (!$permission) throw new RuntimeException('Missing migration permission: ' . $code);
+        $db->insert('role_permissions', ['role_id' => $role, 'permission_id' => $permission]);
+    };
+    $grant('consultations.manage_status');
+    $service->changeStatus($id, 'reviewing', 'Review started');
+    try { $service->changeStatus($id, 'closed'); throw new RuntimeException('Missing close permission was accepted'); } catch (DomainException $e) { /* expected */ }
+    $grant('consultations.close');
+    $service->changeStatus($id, 'resolved');
+    try { $service->changeStatus($id, 'follow_up'); throw new RuntimeException('Missing reopen permission was accepted'); } catch (DomainException $e) { /* expected */ }
+    $grant('consultations.reopen');
+    $service->changeStatus($id, 'follow_up');
+    $service->changeStatus($id, 'closed');
+    if ((int) $db->value('SELECT COUNT(*) FROM consultation_status_history WHERE consultation_id = ?', [$id]) !== 5) throw new RuntimeException('Incorrect status history');
+    if ($db->value('SELECT status FROM consultations WHERE id = ?', [$id]) !== 'closed') throw new RuntimeException('Status not updated');
+    if ((int) $db->value('SELECT COUNT(*) FROM journal_entries') !== $journalBefore) throw new RuntimeException('Status change created financial journal');
+    echo "PASS: consultation creation, ownership, status permissions, history, audit and no financial entries\n";
 } finally {
     if ($pdo->inTransaction()) $pdo->rollBack();
 }

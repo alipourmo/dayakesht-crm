@@ -50,6 +50,7 @@ $router->get('/consultations', [ConsultationController::class, 'index'], 'consul
 $router->get('/consultations/create', [ConsultationController::class, 'create'], 'consultations.create');
 $router->post('/consultations', [ConsultationController::class, 'store'], 'consultations.create');
 $router->get('/consultations/{id}', [ConsultationController::class, 'show'], 'consultations.view');
+$router->post('/consultations/{id}/status', [ConsultationController::class, 'changeStatus'], 'consultations.manage_status');
 
 // محصولات
 $router->get('/products', [ProductController::class, 'index'], 'products.view');
