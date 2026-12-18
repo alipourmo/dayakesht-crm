@@ -494,6 +494,46 @@ try:
         void_form = urllib.parse.urlencode({'_token': finance_csrf, 'reason': 'HTTP precision test'}).encode()
         assert request(finance, f'/payments/{payment_id}/void', void_form)[0] == 302
         subprocess.run(['php', 'tests/integration/http_payment_verify.php', payment_id, precise_id, 'void'], check=True)
+        # The direct check form must not leave draft payments or journal entries
+        # after validation or posting fails, and requires financial posting access.
+        checks_only = client()
+        checks_csrf, checks_page = login(checks_only, fixture['users']['checks_only'], '/checks/create')
+        assert 'به مجوز قطعی‌سازی پرداخت نیاز دارد'.encode() in checks_page
+        assert request(checks_only, '/checks', urllib.parse.urlencode({'_token': checks_csrf}).encode())[0] == 403
+        status, check_page, _ = request(finance, '/checks/create')
+        check_key = re.search(rb'name="request_key" value="([a-f0-9]{40})"', check_page)
+        assert status == 200 and check_key
+        check_fields = {'_token': finance_csrf, 'request_key': check_key.group(1).decode(), 'type': 'received', 'number': 'HTTP-CHECK-' + precise_id, 'party_id': fixture['party'], 'amount': '100.05', 'issue_date': '1404/10/11', 'due_date': '1404/10/12', 'bank': '', 'branch': '', 'sayad_id': '', 'drawer': '', 'payee': '', 'notes': '', 'invoice_id': ''}
+        check_state_args = ['php', 'tests/integration/http_payment_atomic_state.php', str(fixture['party']), str(fixture['user_ids']['finance']), check_fields['request_key'], 'checks.store']
+        before_check = json.loads(subprocess.check_output(check_state_args))
+        for field, value, message in [('type', 'bad', 'نوع چک معتبر نیست'), ('number', '', 'شماره چک الزامی است'), ('amount', 'bad', 'مبلغ چک معتبر نیست'), ('amount', '0.01', 'مبلغ چک کمتر از حد قابل ثبت است'), ('due_date', '1402/12/30', 'سررسید چک شمسی معتبر نیست'), ('issue_date', '1402/12/30', 'تاریخ صدور چک شمسی معتبر نیست'), ('request_key', '', 'شناسه درخواست معتبر نیست')]:
+            invalid = check_fields.copy(); invalid[field] = value
+            status, _, headers = request(finance, '/checks', urllib.parse.urlencode(invalid).encode())
+            assert status == 302 and '/checks/create' in headers.get('Location', '')
+            assert message.encode() in request(finance, '/checks/create')[1]
+            assert json.loads(subprocess.check_output(check_state_args)) == before_check, f'Invalid check {field} changed financial state'
+        bad = check_fields.copy(); del bad['amount']; bad['amount[]'] = '1'
+        assert request(finance, '/checks', urllib.parse.urlencode(bad).encode())[0] == 302
+        assert json.loads(subprocess.check_output(check_state_args)) == before_check
+        # Failure after the payment draft has been created must roll it all back.
+        bad = check_fields.copy(); bad['invoice_id'] = precise_id; bad['amount'] = '111148838803504'
+        assert request(finance, '/checks', urllib.parse.urlencode(bad).encode())[0] == 302
+        assert 'تخصیص بیشتر از مانده'.encode() in request(finance, '/checks/create')[1]
+        assert json.loads(subprocess.check_output(check_state_args)) == before_check, 'Failed check post left partial state'
+        check_fields.update({'amount': '۱۰۰.۰۵', 'issue_date': '۱۴۰۴/۱۰/۱۱', 'due_date': '۱۴۰۴/۱۰/۱۲'})
+        status, _, headers = request(finance, '/checks', urllib.parse.urlencode(check_fields).encode())
+        check_match = re.search(r'/checks/(\d+)$', headers.get('Location', ''))
+        assert status == 302 and check_match
+        check_id = check_match.group(1)
+        subprocess.run(['php', 'tests/integration/http_check_verify.php', check_id, str(fixture['party'])], check=True)
+        after_check = json.loads(subprocess.check_output(check_state_args))
+        assert after_check['keys'] == 1 and after_check['checks'] == before_check['checks'] + 1
+        assert request(finance, '/checks', urllib.parse.urlencode(check_fields).encode())[0] == 302
+        assert json.loads(subprocess.check_output(check_state_args)) == after_check, 'Repeated check request changed state'
+        invalid_transition = urllib.parse.urlencode({'_token': finance_csrf, 'to_status': 'pending', 'event_date': '1402/12/30'}).encode()
+        assert request(finance, f'/checks/{check_id}/transition', invalid_transition)[0] == 302
+        assert 'تاریخ رویداد چک شمسی معتبر نیست'.encode() in request(finance, f'/checks/{check_id}')[1]
+        subprocess.run(['php', 'tests/integration/http_check_verify.php', check_id, str(fixture['party'])], check=True)
         # Keep two sessions open while the underlying role changes, as on a real host.
         second_session = client()
         second_csrf, second_page = login(second_session, fixture['users']['sample'], case_path)
