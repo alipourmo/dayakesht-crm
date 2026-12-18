@@ -57,14 +57,20 @@ try {
         try { $followups->create($id, $desc, $due, $assignee); throw new RuntimeException('Invalid followup accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     }
     $followupId = $followups->create($id, 'Follow up test', '۱۴۰۳/۰۱/۰۱', $user);
+    $otherUser = $db->insert('users', ['name' => 'Another expert', 'username' => 'other_' . $tag, 'password_hash' => 'not-a-login-password', 'created_at' => now()]);
+    $db->insert('user_roles', ['user_id' => $otherUser, 'role_id' => $role]);
+    $otherFollowup = $followups->create($id, 'Another user followup', '1403/01/02', $otherUser);
+    $mine = $followups->myOpenFollowups();
+    if (count($mine) !== 1 || (int) $mine[0]['id'] !== $followupId) throw new RuntimeException('My followups leaked another user task');
     $followup = $db->one('SELECT * FROM consultation_followups WHERE id = ?', [$followupId]);
     if ($followup['status'] !== 'open' || $followup['due_on'] !== '2024-03-20' || (int) $followup['assigned_user_id'] !== $user) throw new RuntimeException('Followup details incorrect');
     if ((int) $db->value('SELECT COUNT(*) FROM notification_recipients r JOIN notifications n ON n.id = r.notification_id WHERE n.event_key = ? AND r.user_id = ?', ['consultation-followup:' . $followupId, $user]) !== 1) throw new RuntimeException('Followup notification missing');
     try { $followups->finish($id + 99999999, $followupId, 'done'); throw new RuntimeException('Wrong case accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     try { $followups->finish($id, $followupId, 'open'); throw new RuntimeException('Invalid followup status accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     $followups->finish($id, $followupId, 'done');
+    if ($followups->myOpenFollowups() !== []) throw new RuntimeException('Finished followup remains in open list');
     try { $followups->finish($id, $followupId, 'cancelled'); throw new RuntimeException('Final followup changed'); } catch (InvalidArgumentException $e) { /* expected */ }
-    if ((int) $db->value('SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ? AND action IN (?,?)', ['consultation', $id, 'create_followup', 'finish_followup']) !== 2) throw new RuntimeException('Followup audit missing or duplicated');
+    if ((int) $db->value('SELECT COUNT(*) FROM audit_logs WHERE entity_type = ? AND entity_id = ? AND action IN (?,?)', ['consultation', $id, 'create_followup', 'finish_followup']) !== 3) throw new RuntimeException('Followup audit missing or duplicated');
     $invalidUpdate = $update; $invalidUpdate['request_type'] = 'invalid';
     try { $service->updateDetails($id, $invalidUpdate); throw new RuntimeException('Invalid update accepted'); } catch (InvalidArgumentException $e) { /* expected */ }
     $service->updateDetails($id, $update);

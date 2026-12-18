@@ -48,6 +48,7 @@ $router->post('/farms/{id}/activities', [FarmController::class, 'addActivity'], 
 // پرونده مشاوره؛ دسترسی‌ها مستقل از مزارع و اسناد مالی است.
 $router->get('/consultations', [ConsultationController::class, 'index'], 'consultations.view');
 $router->get('/consultations/create', [ConsultationController::class, 'create'], 'consultations.create');
+$router->get('/consultations/followups', [ConsultationController::class, 'myFollowups'], 'consultations.view');
 $router->post('/consultations', [ConsultationController::class, 'store'], 'consultations.create');
 $router->get('/consultations/{id}', [ConsultationController::class, 'show'], 'consultations.view');
 $router->post('/consultations/{id}/status', [ConsultationController::class, 'changeStatus'], 'consultations.manage_status');

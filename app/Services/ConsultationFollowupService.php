@@ -19,6 +19,12 @@ final class ConsultationFollowupService
         }
     }
 
+    public function myOpenFollowups(): array
+    {
+        if (!Auth::can('consultations.view')) throw new DomainException('شما مجوز مشاهده پرونده را ندارید.');
+        return App::db()->select("SELECT f.id, f.consultation_id, f.description, f.due_on, c.code, c.title, c.status case_status FROM consultation_followups f JOIN consultations c ON c.id = f.consultation_id WHERE f.assigned_user_id = ? AND f.status = 'open' ORDER BY f.due_on, f.id LIMIT 200", [Auth::id()]);
+    }
+
     public function create(int $caseId, string $description, string $jalaliDueDate, mixed $assignedUser): int
     {
         $this->authorize();

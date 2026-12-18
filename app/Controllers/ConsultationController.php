@@ -32,6 +32,11 @@ final class ConsultationController extends Controller
         $this->success('پرونده مشاوره ثبت شد.', 'consultations/' . $id);
     }
 
+    public function myFollowups(): void
+    {
+        $this->view('consultations/followups', ['title' => 'پیگیری‌های من', 'followups' => (new ConsultationFollowupService())->myOpenFollowups()]);
+    }
+
     public function createFollowup(int $id): void
     {
         try {
