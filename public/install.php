@@ -6,7 +6,14 @@ $lockFile = $root . '/storage/.installed';
 function h(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
 if (is_file($lockFile) || is_file($envFile)) {
     http_response_code(403);
-    exit('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>نصب قفل است</title><body style="font-family:Tahoma;padding:40px"><h2>نصب قبلاً انجام شده است</h2><p>برای نصب مجدد، ابتدا از اطلاعات نسخه پشتیبان بگیرید و فایل .env و storage/.installed را آگاهانه حذف کنید.</p><a href="index.php">ورود به سامانه</a></body></html>');
+    exit('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>نصب قفل است</title><body style="font-family:Tahoma;padding:40px"><h2>نصب قفل است</h2><p>برای راهنمایی با مسئول سامانه تماس بگیرید؛ فایل تنظیمات و قفل نصب را حذف نکنید.</p><a href="index.php">ورود به سامانه</a></body></html>');
+}
+// A public web installer must never be exposed simply because configuration is
+// absent. Explicitly enable it only in the server environment during a bounded,
+// access-restricted installation window. Existing locks always take precedence.
+if (getenv('DAYAKESHT_INSTALL_ENABLED') !== '1') {
+    http_response_code(403);
+    exit('<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><title>نصب غیرفعال است</title><body style="font-family:Tahoma;padding:40px"><h2>نصب غیرفعال است</h2><p>با مسئول سامانه تماس بگیرید.</p></body></html>');
 }
 $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
 session_name('dayakesht_install');
