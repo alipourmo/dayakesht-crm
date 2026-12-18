@@ -70,6 +70,8 @@ jobs:
           composer validate --no-check-publish
           composer install --no-interaction --no-progress --prefer-dist
           composer audit --no-interaction
+      - name: Verify exact arithmetic reference vectors
+        run: python3 tests/fixtures/generate_exact_rial_math.py
       - name: Run unit tests
         run: composer test
       - name: Report financial precision release gate
