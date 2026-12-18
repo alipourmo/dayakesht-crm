@@ -6,6 +6,7 @@ use Dayakesht\Controllers\AuthController;
 use Dayakesht\Controllers\BackupController;
 use Dayakesht\Controllers\CheckController;
 use Dayakesht\Controllers\CommissionController;
+use Dayakesht\Controllers\ConsultationController;
 use Dayakesht\Controllers\DashboardController;
 use Dayakesht\Controllers\ExpenseController;
 use Dayakesht\Controllers\FarmController;
@@ -43,6 +44,12 @@ $router->get('/farms/{id}', [FarmController::class, 'show'], 'farms.view');
 $router->get('/farms/{id}/edit', [FarmController::class, 'edit'], 'farms.manage');
 $router->post('/farms/{id}/update', [FarmController::class, 'update'], 'farms.manage');
 $router->post('/farms/{id}/activities', [FarmController::class, 'addActivity'], 'farms.manage');
+
+// پرونده مشاوره؛ دسترسی‌ها مستقل از مزارع و اسناد مالی است.
+$router->get('/consultations', [ConsultationController::class, 'index'], 'consultations.view');
+$router->get('/consultations/create', [ConsultationController::class, 'create'], 'consultations.create');
+$router->post('/consultations', [ConsultationController::class, 'store'], 'consultations.create');
+$router->get('/consultations/{id}', [ConsultationController::class, 'show'], 'consultations.view');
 
 // محصولات
 $router->get('/products', [ProductController::class, 'index'], 'products.view');

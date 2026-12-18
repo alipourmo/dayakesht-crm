@@ -3,6 +3,7 @@ $nav = [
     ['dashboard', 'داشبورد', 'bi-grid-1x2', 'dashboard.view'],
     ['parties', 'اشخاص و CRM', 'bi-people', 'parties.view'],
     ['farms', 'مزارع', 'bi-tree', 'farms.view'],
+    ['consultations', 'مشاوره گیاه‌پزشکی', 'bi-clipboard2-pulse', 'consultations.view'],
     ['products', 'محصولات و قیمت', 'bi-box-seam', 'products.view'],
     ['invoices', 'فروش و فاکتور', 'bi-receipt', 'invoices.view'],
     ['payments', 'دریافت و پرداخت', 'bi-arrow-left-right', 'payments.view'],
