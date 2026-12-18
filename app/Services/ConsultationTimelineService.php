@@ -52,6 +52,8 @@ final class ConsultationTimelineService
                 if (Auth::can('lab_results.view')) {
                     $rows = $db->select('SELECT v.id, v.created_at event_at, u.name actor FROM laboratory_results v JOIN laboratory_requests r ON r.id = v.laboratory_request_id JOIN consultation_samples s ON s.id = r.sample_id LEFT JOIN users u ON u.id = v.created_by WHERE s.consultation_id = ? ORDER BY v.id DESC LIMIT 200', [$caseId]);
                     $add('lab_result', $rows, static fn(array $r): string => 'ثبت نتیجه یا اصلاحیه آزمایش');
+                    $rows = $db->select("SELECT a.id, a.created_at event_at, u.name actor FROM attachments a JOIN laboratory_results v ON v.id = a.entity_id JOIN laboratory_requests r ON r.id = v.laboratory_request_id JOIN consultation_samples s ON s.id = r.sample_id LEFT JOIN users u ON u.id = a.uploaded_by WHERE a.entity_type = 'laboratory_result' AND s.consultation_id = ? ORDER BY a.id DESC LIMIT 200", [$caseId]);
+                    $add('lab_result_attachment', $rows, static fn(array $r): string => 'ثبت فایل نتیجه آزمایش');
                 }
             }
         }

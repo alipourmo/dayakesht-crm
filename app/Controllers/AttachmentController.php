@@ -14,6 +14,10 @@ final class AttachmentController extends Controller
             http_response_code(403);
             exit('Forbidden');
         }
+        if ($file['entity_type'] === 'laboratory_result' && !$this->db()->value('SELECT id FROM laboratory_results WHERE id = ?', [$file['entity_id']])) {
+            http_response_code(404);
+            exit('Not found');
+        }
         $base = realpath(dirname(__DIR__, 2) . '/storage/private-uploads');
         $path = realpath(dirname(__DIR__, 2) . '/storage/private-uploads/' . $file['stored_name']);
         if (!$base || !$path || !str_starts_with($path, $base . DIRECTORY_SEPARATOR) || !is_file($path)) { http_response_code(404); exit('Not found'); }

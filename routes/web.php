@@ -59,6 +59,7 @@ $router->post('/consultations/{id}/attachments', [ConsultationController::class,
 $router->post('/consultations/{id}/samples', [ConsultationController::class, 'createSample'], 'samples.create');
 $router->post('/consultations/{id}/lab-requests', [ConsultationController::class, 'createLabRequest'], 'lab_requests.create');
 $router->post('/consultations/{id}/lab-results', [ConsultationController::class, 'createLabResult'], 'lab_results.create');
+$router->post('/consultations/{id}/lab-results/{result}/attachments', [ConsultationController::class, 'uploadLabResultAttachment'], 'lab_results.upload');
 $router->post('/consultations/{id}/lab-deliveries', [ConsultationController::class, 'createLabDelivery'], 'lab_deliveries.create');
 $router->post('/consultations/{id}/lab-delivery-corrections', [ConsultationController::class, 'correctLabDelivery'], 'lab_deliveries.correct');
 $router->post('/consultations/{id}/followups', [ConsultationController::class, 'createFollowup'], 'consultations.manage_followups');

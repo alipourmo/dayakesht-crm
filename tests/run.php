@@ -138,6 +138,9 @@ test('Attachment access requires a known entity and matching permission', functi
     assertTrueValue(!\Dayakesht\Services\AttachmentAccessPolicy::allows('expense', $allowFarm));
     assertTrueValue(\Dayakesht\Services\AttachmentAccessPolicy::allows('consultation', fn($p) => $p === 'consultations.view'));
     assertTrueValue(!\Dayakesht\Services\AttachmentAccessPolicy::allows('consultation', fn($p) => $p === 'consultations.upload'));
+    $resultPermissions = ['consultations.view', 'samples.view', 'lab_requests.view', 'lab_results.view'];
+    assertTrueValue(\Dayakesht\Services\AttachmentAccessPolicy::allows('laboratory_result', fn($p) => in_array($p, $resultPermissions, true)));
+    foreach ($resultPermissions as $missing) assertTrueValue(!\Dayakesht\Services\AttachmentAccessPolicy::allows('laboratory_result', fn($p) => $p !== $missing && in_array($p, $resultPermissions, true)));
     assertTrueValue(!\Dayakesht\Services\AttachmentAccessPolicy::allows('unknown', fn() => true));
     assertTrueValue(!\Dayakesht\Services\AttachmentAccessPolicy::allows('', fn() => true));
 });

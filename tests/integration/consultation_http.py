@@ -147,6 +147,25 @@ try:
         assert status == 200 and b'RESULT-HTTP-PRIVATE-MARKER' in result_page and 'ثبت نتیجه یا اصلاحیه آزمایش'.encode() in result_page
         result_match = re.search(rb'<option value="(\d+)">RES-', result_page)
         assert result_match, 'Prior result choice missing'
+        result_id = result_match.group(1).decode()
+        result_upload = case_path + f'/lab-results/{result_id}/attachments'
+        png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=')
+        data, headers = multipart(lab_only_csrf, png, 'result.png')
+        assert request(lab_only, result_upload, data, headers)[0] == 403
+        data, headers = multipart('', png, 'result.png')
+        assert request(sample_client, result_upload, data, headers)[0] == 419
+        data, headers = multipart(sample_csrf, png, 'result.png')
+        assert request(sample_client, f'/consultations/{closed}/lab-results/{result_id}/attachments', data, headers)[0] == 302
+        assert request(sample_client, result_upload, data, headers)[0] == 302
+        status, with_result_file, _ = request(sample_client, case_path)
+        result_file_match = re.search(rb'class="lab-result-attachment" href="[^"]*/attachments/(\d+)"', with_result_file)
+        assert status == 200 and result_file_match, 'Private result file link missing'
+        result_attachment = int(result_file_match.group(1))
+        status, received_result, _ = request(sample_client, f'/attachments/{result_attachment}')
+        assert status == 200 and received_result == png
+        assert request(lab_only, f'/attachments/{result_attachment}')[0] == 403
+        assert request(allowed, f'/attachments/{result_attachment}')[0] == 403
+        assert request(client(), f'/attachments/{result_attachment}')[0] == 302
         correction_form = urllib.parse.urlencode({'_token': sample_csrf, 'laboratory_request_id': request_match.group(1).decode(), 'entry_type': 'correction', 'corrects_result_id': result_match.group(1).decode(), 'reported_on': '1403/01/02', 'result_text': 'CORRECTION-HTTP-MARKER'}).encode()
         assert request(sample_client, case_path + '/lab-results', correction_form)[0] == 302
         status, corrected_page, _ = request(sample_client, case_path)
@@ -259,6 +278,7 @@ try:
         for active_client in (sample_client, second_session):
             status, page, _ = request(active_client, case_path)
             assert status == 200 and b'RESULT-HTTP-PRIVATE-MARKER' not in page and 'ثبت نتیجه یا اصلاحیه آزمایش'.encode() not in page
+            assert request(active_client, f'/attachments/{result_attachment}')[0] == 403
         denied_result = urllib.parse.urlencode({'_token': second_csrf, 'laboratory_request_id': request_match.group(1).decode(), 'entry_type': 'result', 'reported_on': '1403/01/01', 'result_text': 'SHOULD-NOT-BE-STORED'}).encode()
         # Route permission is still held; service independently denies missing view permission.
         assert request(second_session, case_path + '/lab-results', denied_result)[0] == 302
@@ -272,11 +292,12 @@ try:
         for active_client in (sample_client, second_session):
             status, page, _ = request(active_client, case_path)
             assert status == 200 and b'RESULT-HTTP-PRIVATE-MARKER' in page
+            assert request(active_client, f'/attachments/{result_attachment}')[0] == 200
         mutate('disable', user_id, 'samples.view')
         for active_client in (sample_client, second_session):
             status, _, headers = request(active_client, case_path)
             assert status == 302 and 'login' in headers.get('Location', ''), 'Disabled user retained access'
-        subprocess.run(['php', 'tests/integration/consultation_http_verify.php', str(case), str(closed), str(attachment)], check=True)
+        subprocess.run(['php', 'tests/integration/consultation_http_verify.php', str(case), str(closed), str(attachment), str(result_attachment)], check=True)
         print('PASS: HTTP login, CSRF, private uploads, RBAC revocation across two sessions, regrant and deactivation')
 finally:
     if server is not None:

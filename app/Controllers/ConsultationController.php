@@ -9,6 +9,7 @@ use Dayakesht\Services\ConsultationSampleService;
 use Dayakesht\Services\LaboratoryRequestService;
 use Dayakesht\Services\LaboratoryResultService;
 use Dayakesht\Services\LaboratoryDeliveryService;
+use Dayakesht\Services\LaboratoryResultAttachmentService;
 use Dayakesht\Services\AttachmentUploadException;
 use InvalidArgumentException;
 
@@ -41,6 +42,16 @@ final class ConsultationController extends Controller
             $this->fail($e->getMessage(), 'consultations/create');
         }
         $this->success('پرونده مشاوره ثبت شد.', 'consultations/' . $id);
+    }
+
+    public function uploadLabResultAttachment(int $id, int $result): void
+    {
+        try {
+            (new LaboratoryResultAttachmentService())->upload($id, $result, $_FILES['attachment'] ?? []);
+        } catch (InvalidArgumentException|\DomainException|AttachmentUploadException $e) {
+            $this->fail($e->getMessage(), 'consultations/' . $id);
+        }
+        $this->success('فایل نتیجه ثبت شد.', 'consultations/' . $id);
     }
 
     public function correctLabDelivery(int $id): void
@@ -194,6 +205,7 @@ final class ConsultationController extends Controller
         $labResults = $labRequests !== null && \Dayakesht\Core\Auth::can('lab_results.view') ? (new LaboratoryResultService())->listForCase($id) : null;
         $labDeliveries = $labRequests !== null && \Dayakesht\Core\Auth::can('lab_deliveries.view') ? (new LaboratoryDeliveryService())->listForCase($id) : null;
         $deliveryCorrections = $labDeliveries !== null ? (new LaboratoryDeliveryService())->correctionsForCase($id) : null;
-        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes, 'followups' => $followups, 'attachments' => $attachments, 'timeline' => $timeline, 'samples' => $samples, 'labRequests' => $labRequests, 'laboratories' => $laboratories, 'labResults' => $labResults, 'labDeliveries' => $labDeliveries, 'deliveryCorrections' => $deliveryCorrections]);
+        $resultAttachments = $labResults !== null ? (new LaboratoryResultAttachmentService())->listForCase($id) : null;
+        $this->view('consultations/show', ['title' => $case['title'], 'case' => $case, 'history' => $history, 'assignees' => $assignees, 'assignments' => $assignments, 'notes' => $notes, 'followups' => $followups, 'attachments' => $attachments, 'timeline' => $timeline, 'samples' => $samples, 'labRequests' => $labRequests, 'laboratories' => $laboratories, 'labResults' => $labResults, 'labDeliveries' => $labDeliveries, 'deliveryCorrections' => $deliveryCorrections, 'resultAttachments' => $resultAttachments]);
     }
 }
