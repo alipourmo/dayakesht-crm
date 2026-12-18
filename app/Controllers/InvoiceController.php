@@ -99,7 +99,9 @@ final class InvoiceController extends Controller
     public function issue(int $id): void
     {
         try {
-            (new InvoiceService())->issue($id);
+            $version = filter_var($_POST['version'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 4294967295]]);
+            if ($version === false) throw new InvalidArgumentException('نسخه پیش‌نویس معتبر نیست؛ آخرین نسخه را باز کنید.');
+            (new InvoiceService())->issue($id, $version);
             (new AuditService())->log('issue', 'invoice', $id, null, null, 'صدور قطعی فاکتور');
             $this->success('فاکتور صادر و سند حسابداری آن ثبت شد.', 'invoices/' . $id);
         } catch (Throwable $e) {

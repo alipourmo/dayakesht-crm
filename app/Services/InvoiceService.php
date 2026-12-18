@@ -99,13 +99,16 @@ final class InvoiceService
         });
     }
 
-    public function issue(int $invoiceId): void
+    public function issue(int $invoiceId, int $expectedVersion): void
     {
         $db = App::db();
-        $db->transaction(function () use ($db, $invoiceId) {
+        $db->transaction(function () use ($db, $invoiceId, $expectedVersion) {
             $invoice = $db->one('SELECT * FROM invoices WHERE id = ? FOR UPDATE', [$invoiceId]);
             if (!$invoice || $invoice['status'] !== 'draft') {
                 throw new RuntimeException('فقط پیش‌نویس قابل صدور است.');
+            }
+            if ($expectedVersion < 1 || (int) $invoice['version'] !== $expectedVersion) {
+                throw new RuntimeException('پیش‌نویس پس از نمایش تغییر کرده است؛ آخرین نسخه را پیش از صدور بازبینی کنید.');
             }
             $items = $db->select('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY sort_order, id', [$invoiceId]);
             if (!$items) {

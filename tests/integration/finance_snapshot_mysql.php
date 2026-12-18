@@ -39,7 +39,7 @@ if (in_array(($argv[1] ?? ''), ['worker', 'eligibility', 'race', 'credit-race', 
 
 $party = $db->insert('parties', ['name' => 'Disposable concurrency test', 'created_at' => now()]);
 $invoice = $invoices->createDraft(['party_id' => $party, 'channel' => 'direct', 'partner_id' => null, 'issue_date' => '2026-01-01', 'due_date' => null], [['title' => 'Concurrent allocation', 'quantity' => '1', 'unit_price' => 100000]]);
-$invoices->issue($invoice);
+$invoices->issue($invoice, 1);
 $data = ['party_id' => $party, 'amount' => 60000, 'method' => 'cash', 'payment_date' => '2026-01-01 12:00:00'];
 $first = $payments->createReceipt($data, [$invoice => 60000]);
 $second = $payments->createReceipt($data, [$invoice => 60000]);
@@ -70,7 +70,7 @@ $partner = $db->insert('parties', ['name' => 'Snapshot commission partner', 'cre
 $db->insert('party_roles', ['party_id' => $partner, 'role_code' => 'sales_partner', 'created_at' => now()]);
 $db->insert('commission_rules', ['name' => 'Snapshot commission', 'partner_id' => $partner, 'channel' => 'partner', 'calculation_type' => 'percent_sales', 'rate' => '10.0000', 'starts_on' => '2025-01-01', 'created_at' => now()]);
 $invoice2 = $invoices->createDraft(['party_id' => $party, 'channel' => 'partner', 'partner_id' => $partner, 'issue_date' => '2026-01-01', 'due_date' => null], [['title' => 'Snapshot eligibility', 'quantity' => '1', 'unit_price' => 100000]]);
-$invoices->issue($invoice2);
+$invoices->issue($invoice2, 1);
 $data['amount'] = 50000;
 $receiptA = $payments->createReceipt($data, [$invoice2 => 50000]);
 $receiptB = $payments->createReceipt($data, [$invoice2 => 50000]);
@@ -95,7 +95,7 @@ try {
 
 // An already-open snapshot must not undo eligibility after a cheque clears.
 $invoice3 = $invoices->createDraft(['party_id' => $party, 'channel' => 'partner', 'partner_id' => $partner, 'issue_date' => '2026-01-01', 'due_date' => null], [['title' => 'Snapshot cheque', 'quantity' => '1', 'unit_price' => 100000]]);
-$invoices->issue($invoice3);
+$invoices->issue($invoice3, 1);
 $chequePayment = $payments->createReceipt(['party_id' => $party, 'amount' => 40000, 'method' => 'cheque', 'payment_date' => '2026-01-01 12:00:00'], [$invoice3 => 40000]);
 $payments->post($chequePayment, ['number' => 'SNAPSHOT-' . bin2hex(random_bytes(5))]);
 $cheque = (int) $db->value('SELECT id FROM checks WHERE payment_id = ?', [$chequePayment]);
@@ -119,7 +119,7 @@ try {
 // Release two independent processes together against the same invoice. One
 // may lose with a validation error or InnoDB deadlock, but never partially post.
 $invoice4 = $invoices->createDraft(['party_id' => $party, 'channel' => 'direct', 'partner_id' => null, 'issue_date' => '2026-01-01', 'due_date' => null], [['title' => 'Concurrent writers', 'quantity' => '1', 'unit_price' => 100000]]);
-$invoices->issue($invoice4);
+$invoices->issue($invoice4, 1);
 $data['amount'] = 60000;
 $raceIds = [$payments->createReceipt($data, [$invoice4 => 60000]), $payments->createReceipt($data, [$invoice4 => 60000])];
 $workers = [];
@@ -160,7 +160,7 @@ try {
 
 // Parallel credit notes must not together exceed the original invoice.
 $invoice5 = $invoices->createDraft(['party_id' => $party, 'channel' => 'direct', 'partner_id' => null, 'issue_date' => '2026-01-01', 'due_date' => null], [['title' => 'Concurrent credits', 'quantity' => '1', 'unit_price' => 100000]]);
-$invoices->issue($invoice5);
+$invoices->issue($invoice5, 1);
 $workers = [];
 try {
     for ($i = 0; $i < 2; $i++) {
@@ -199,7 +199,7 @@ $payoutPartner = $db->insert('parties', ['name' => 'Concurrent payout partner', 
 $db->insert('party_roles', ['party_id' => $payoutPartner, 'role_code' => 'sales_partner', 'created_at' => now()]);
 $db->insert('commission_rules', ['name' => 'Concurrent payout rule', 'partner_id' => $payoutPartner, 'channel' => 'partner', 'calculation_type' => 'percent_sales', 'rate' => '10.0000', 'starts_on' => '2025-01-01', 'created_at' => now()]);
 $invoice6 = $invoices->createDraft(['party_id' => $party, 'channel' => 'partner', 'partner_id' => $payoutPartner, 'issue_date' => '2026-01-01', 'due_date' => null], [['title' => 'Concurrent payouts', 'quantity' => '1', 'unit_price' => 100000]]);
-$invoices->issue($invoice6);
+$invoices->issue($invoice6, 1);
 $receipt = $payments->createReceipt(['party_id' => $party, 'amount' => 100000, 'method' => 'cash', 'payment_date' => '2026-01-02 12:00:00'], [$invoice6 => 100000]);
 $payments->post($receipt);
 $workers = [];

@@ -25,7 +25,7 @@ try {
         'issue_date' => '2026-01-01', 'due_date' => null,
     ], [['title' => 'test service', 'quantity' => 1, 'unit_price' => 100000, 'cost_price' => 0]]);
     $check($invoices->amounts($id)['due'] === 100000, 'draft invoice total');
-    $invoices->issue($id);
+    $invoices->issue($id, 1);
     $check($db->value('SELECT status FROM invoices WHERE id=?', [$id]) === 'issued', 'invoice issued');
     $check($ledger->partyBalance($party, '1201') === 100000, 'invoice journal affects receivable');
     $payment = $payments->createReceipt([
@@ -52,14 +52,17 @@ try {
     $check((int) $db->value('SELECT grand_total FROM invoices WHERE id = ?', [$preciseId]) === 1111488388035039, 'large fractional draft calculated exactly');
     $db->update('invoices', ['subtotal' => 1111488388035038, 'grand_total' => 1111488388035038], 'id = ?', [$preciseId]);
     $rejected = false;
-    try { $invoices->issue($preciseId); } catch (RuntimeException $e) { $rejected = true; }
+    try { $invoices->issue($preciseId, 1); } catch (RuntimeException $e) { $rejected = true; }
     $check($rejected && $db->value('SELECT status FROM invoices WHERE id = ?', [$preciseId]) === 'draft' && (int) $db->value('SELECT COUNT(*) FROM journal_entries WHERE source_type = ? AND source_id = ?', ['invoice', $preciseId]) === 0, 'legacy draft discrepancy blocks posting without ledger changes');
     $invoices->updateDraft($preciseId, $preciseData, $preciseItems, 1);
     $staleItems = [['title' => 'stale edit', 'quantity' => '1', 'unit_price' => 10000]];
     $rejected = false;
     try { $invoices->updateDraft($preciseId, $preciseData, $staleItems, 1); } catch (RuntimeException $e) { $rejected = true; }
     $check($rejected && (int) $db->value('SELECT version FROM invoices WHERE id = ?', [$preciseId]) === 2 && (int) $db->value('SELECT grand_total FROM invoices WHERE id = ?', [$preciseId]) === 1111488388035039 && $db->value('SELECT title FROM invoice_items WHERE invoice_id = ?', [$preciseId]) === 'precision fixture', 'stale draft update rejected without replacing invoice lines');
-    $invoices->issue($preciseId);
+    $rejected = false;
+    try { $invoices->issue($preciseId, 1); } catch (RuntimeException $e) { $rejected = true; }
+    $check($rejected && $db->value('SELECT status FROM invoices WHERE id = ?', [$preciseId]) === 'draft' && (int) $db->value('SELECT COUNT(*) FROM journal_entries WHERE source_type = ? AND source_id = ?', ['invoice', $preciseId]) === 0 && $db->value('SELECT title FROM invoice_items WHERE invoice_id = ?', [$preciseId]) === 'precision fixture', 'stale issue rejected without ledger or line changes');
+    $invoices->issue($preciseId, 2);
     $check($ledger->partyBalance($party, '1201') === 1111488388035039, 'reviewed precision invoice posts exact receivable');
     $precisePayment = $payments->createReceipt(['party_id' => $party, 'amount' => 40000, 'method' => 'cash', 'payment_date' => '2026-01-02 12:00:00', 'tracking_number' => 'precision-' . bin2hex(random_bytes(8))], [$preciseId => 40000]);
     $payments->post($precisePayment);
@@ -75,10 +78,10 @@ try {
     $db->update('invoice_items', ['line_total' => 9999], 'id = ?', [$storedLines[0]['id']]);
     $db->update('invoice_items', ['line_total' => 10001], 'id = ?', [$storedLines[1]['id']]);
     $rejected = false;
-    try { $invoices->issue($lineId); } catch (RuntimeException $e) { $rejected = true; }
+    try { $invoices->issue($lineId, 1); } catch (RuntimeException $e) { $rejected = true; }
     $check($rejected && $db->value('SELECT status FROM invoices WHERE id = ?', [$lineId]) === 'draft' && (int) $db->value('SELECT COUNT(*) FROM journal_entries WHERE source_type = ? AND source_id = ?', ['invoice', $lineId]) === 0, 'line-level drift blocks posting even when grand total matches');
     $invoices->updateDraft($lineId, $preciseData, $lineItems, 1);
-    $invoices->issue($lineId);
+    $invoices->issue($lineId, 2);
     $invoices->cancel($lineId, 'line drift fixture cancellation');
     $check($ledger->partyBalance($party, '1201') === 0, 'reviewed line drift invoice reverses cleanly');
 
@@ -93,7 +96,7 @@ try {
         'party_id' => $party, 'channel' => 'partner', 'partner_id' => $partner,
         'issue_date' => '2026-01-03', 'due_date' => null,
     ], [['title' => 'test service', 'quantity' => 1, 'unit_price' => 100000, 'cost_price' => 0]]);
-    $invoices->issue($partnerInvoice);
+    $invoices->issue($partnerInvoice, 1);
     $commission = fn() => $db->one('SELECT accrued_amount, eligible_amount FROM commission_calculations WHERE invoice_id = ?', [$partnerInvoice]);
     $calc = $commission();
     $check($calc !== null && (int) $calc['accrued_amount'] === 10000 && (int) $calc['eligible_amount'] === 0, 'commission accrued but not eligible at issue');
@@ -122,7 +125,7 @@ try {
     $percentParty = $db->insert('parties', ['name' => 'Percent precision customer', 'created_at' => now()]);
     $percentData = ['party_id' => $percentParty, 'channel' => 'partner', 'partner_id' => $percentPartner, 'issue_date' => '2026-01-07', 'due_date' => null];
     $percentInvoice = $invoices->createDraft($percentData, [['title' => 'percent sales', 'quantity' => '1', 'unit_price' => 9007199254740993, 'cost_price' => 1]]);
-    $invoices->issue($percentInvoice);
+    $invoices->issue($percentInvoice, 1);
     $percentCalc = $db->one('SELECT accrued_amount, journal_entry_id, formula_snapshot FROM commission_calculations WHERE invoice_id = ?', [$percentInvoice]);
     $check((int) $percentCalc['accrued_amount'] === 9007199254740993, 'large sales percentage accrual exact');
     $check((int) $db->value('SELECT SUM(debit) FROM journal_lines WHERE journal_entry_id = ?', [$percentCalc['journal_entry_id']]) === 9007199254740993, 'percent accrual ledger exact');
@@ -131,17 +134,17 @@ try {
     $invoices->cancel($percentInvoice, 'percent sales reversal');
     $db->update('commission_rules', ['calculation_type' => 'percent_profit'], 'id = ?', [$percentRule]);
     $profitInvoice = $invoices->createDraft($percentData, [['title' => 'percent profit', 'quantity' => '1', 'unit_price' => 9007199254740993, 'cost_price' => 1]]);
-    $invoices->issue($profitInvoice);
+    $invoices->issue($profitInvoice, 1);
     $check((int) $db->value('SELECT accrued_amount FROM commission_calculations WHERE invoice_id = ?', [$profitInvoice]) === 9007199254740992, 'large profit percentage accrual exact');
     $invoices->cancel($profitInvoice, 'percent profit reversal');
     $db->update('commission_rules', ['calculation_type' => 'fixed_unit', 'fixed_amount' => 9007199254740993], 'id = ?', [$percentRule]);
     $fixedInvoice = $invoices->createDraft($percentData, [['title' => 'fixed commission', 'quantity' => '1', 'unit_price' => 10, 'cost_price' => 0]]);
-    $invoices->issue($fixedInvoice);
+    $invoices->issue($fixedInvoice, 1);
     $check((int) $db->value('SELECT accrued_amount FROM commission_calculations WHERE invoice_id = ?', [$fixedInvoice]) === 9007199254740993, 'large fixed-unit commission exact');
     $invoices->cancel($fixedInvoice, 'fixed reversal');
     $db->update('commission_rules', ['calculation_type' => 'hybrid', 'rate' => '50.0000', 'fixed_amount' => 1], 'id = ?', [$percentRule]);
     $hybridInvoice = $invoices->createDraft($percentData, [['title' => 'hybrid half terms', 'quantity' => '0.5', 'unit_price' => 2, 'cost_price' => 0]]);
-    $invoices->issue($hybridInvoice);
+    $invoices->issue($hybridInvoice, 1);
     $hybridCalc = $db->one('SELECT accrued_amount, formula_snapshot FROM commission_calculations WHERE invoice_id = ?', [$hybridInvoice]);
     $hybridSnapshot = json_decode($hybridCalc['formula_snapshot'], true, 512, JSON_THROW_ON_ERROR);
     $check((int) $hybridCalc['accrued_amount'] === 1 && $hybridSnapshot['quantity'] === '0.5000', 'hybrid terms are summed before rounding with exact quantity');
@@ -155,14 +158,14 @@ try {
         ['title' => 'half cost one', 'quantity' => '0.5', 'unit_price' => 1000, 'cost_price' => 1],
         ['title' => 'half cost two', 'quantity' => '0.5', 'unit_price' => 1000, 'cost_price' => 1],
     ]);
-    $invoices->issue($costInvoice);
+    $invoices->issue($costInvoice, 1);
     $costCalc = $db->one('SELECT gross_profit, formula_snapshot FROM commission_calculations WHERE invoice_id = ?', [$costInvoice]);
     $costSnapshot = json_decode($costCalc['formula_snapshot'], true, 512, JSON_THROW_ON_ERROR);
     $check((int) $costSnapshot['cost_basis'] === 1 && (int) $costCalc['gross_profit'] === 999, 'commission costs sum before one rounding');
     $check((int) $db->value('SELECT cost_total FROM invoices WHERE id = ?', [$costInvoice]) === 2, 'invoice cost keeps distinct per-line rounding');
     $invoices->cancel($costInvoice, 'cost test reversal');
     $bigCostInvoice = $invoices->createDraft($costData, [['title' => 'large cost', 'quantity' => '0.1234', 'unit_price' => 9007199254740993, 'cost_price' => 9007199254740993]]);
-    $invoices->issue($bigCostInvoice);
+    $invoices->issue($bigCostInvoice, 1);
     $bigCostCalc = $db->one('SELECT gross_profit, formula_snapshot FROM commission_calculations WHERE invoice_id = ?', [$bigCostInvoice]);
     $bigCostSnapshot = json_decode($bigCostCalc['formula_snapshot'], true, 512, JSON_THROW_ON_ERROR);
     $check((int) $bigCostSnapshot['cost_basis'] === 1111488388035039 && (int) $bigCostCalc['gross_profit'] === 0, 'large commission cost and profit exact');
@@ -188,7 +191,7 @@ try {
         ['variant_id' => $variant, 'quantity' => '1', 'unit_price' => 3309307848026601],
         ['title' => 'unmatched item', 'quantity' => '1', 'unit_price' => 5697891406714392],
     ]);
-    $invoices->issue($discountInvoice);
+    $invoices->issue($discountInvoice, 1);
     $discountCalc = $db->one('SELECT basis_amount FROM commission_calculations WHERE invoice_id = ?', [$discountInvoice]);
     $check($discountCalc !== null && (int) $discountCalc['basis_amount'] === 548454378885866, 'selected product discount allocation uses exact half-up ratio');
     $invoices->cancel($discountInvoice, 'discount ratio reversal');
@@ -201,7 +204,7 @@ try {
         'party_id' => $largeParty, 'channel' => 'partner', 'partner_id' => $partner,
         'issue_date' => '2026-01-07', 'due_date' => null,
     ], [['title' => 'large ratio fixture', 'quantity' => '1', 'unit_price' => 9007199254740993, 'cost_price' => 0]]);
-    $invoices->issue($largePartnerInvoice);
+    $invoices->issue($largePartnerInvoice, 1);
     $largeCalc = fn() => $db->one('SELECT * FROM commission_calculations WHERE invoice_id = ?', [$largePartnerInvoice]);
     $check((int) $largeCalc()['accrued_amount'] === 900719925474099, 'large test accrual matches expected fixture');
     $largePayment = $payments->createReceipt(['party_id' => $largeParty, 'amount' => 3309307848026601, 'method' => 'cash', 'payment_date' => '2026-01-07 12:00:00'], [$largePartnerInvoice => 3309307848026601]);
@@ -217,7 +220,7 @@ try {
         'party_id' => $party, 'channel' => 'direct', 'partner_id' => null,
         'issue_date' => '2026-01-07', 'due_date' => null,
     ], [['title' => 'credit note fixture', 'quantity' => 1, 'unit_price' => 100000]]);
-    $invoices->issue($creditInvoice);
+    $invoices->issue($creditInvoice, 1);
     $invoices->creditNote($creditInvoice, 25000, 'isolated credit correction');
     $check($invoices->amounts($creditInvoice)['due'] === 75000, 'credit note reduces amount due');
     $check($ledger->partyBalance($party, '1201') === 75000, 'credit note adjusts receivable ledger');

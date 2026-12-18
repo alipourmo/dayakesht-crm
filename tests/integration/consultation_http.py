@@ -58,6 +58,12 @@ def invoice_version(c, path):
     assert status == 200 and match, 'Invoice version missing'
     return match.group(1).decode()
 
+def invoice_issue_version(c, path):
+    status, body, _ = request(c, path)
+    match = re.search(rb'name="version" value="(\d+)"', body)
+    assert status == 200 and match, 'Invoice issue version missing'
+    return match.group(1).decode()
+
 def login(c, username, token_page):
     status, body, _ = request(c, '/login')
     assert status == 200
@@ -240,7 +246,7 @@ try:
         invoice_path = f"/invoices/{fixture['invoice']}"
         finance = client()
         finance_csrf, _ = login(finance, fixture['users']['finance'], invoice_path)
-        issue_form = urllib.parse.urlencode({'_token': finance_csrf}).encode()
+        issue_form = urllib.parse.urlencode({'_token': finance_csrf, 'version': invoice_issue_version(finance, invoice_path)}).encode()
         assert request(allowed, invoice_path + '/issue', issue_form)[0] == 403
         assert request(finance, invoice_path + '/issue', b'')[0] == 419
         assert request(finance, invoice_path + '/issue', issue_form)[0] == 302
@@ -251,6 +257,7 @@ try:
         assert request(finance, invoice_path + '/update', update_form)[0] == 302
         status, reviewed_page, _ = request(finance, invoice_path)
         assert status == 200 and 'پیش‌نویس به‌روزرسانی شد'.encode() in reviewed_page
+        issue_form = urllib.parse.urlencode({'_token': finance_csrf, 'version': invoice_issue_version(finance, invoice_path)}).encode()
         assert request(finance, invoice_path + '/issue', issue_form)[0] == 302
         status, issued_page, _ = request(finance, invoice_path)
         assert status == 200 and 'فاکتور صادر و سند حسابداری آن ثبت شد'.encode() in issued_page
@@ -272,8 +279,20 @@ try:
         second_finance = client()
         second_csrf, _ = login(second_finance, fixture['users']['finance'], f'/invoices/{precise_id}/edit')
         old_version = invoice_version(second_finance, f'/invoices/{precise_id}')
-        assert old_version == precise_fields['version']
+        assert old_version == precise_fields['version'] == invoice_issue_version(second_finance, f'/invoices/{precise_id}')
         assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(precise_fields).encode())[0] == 302
+        stale_issue = urllib.parse.urlencode({'_token': second_csrf, 'version': old_version}).encode()
+        assert request(second_finance, f'/invoices/{precise_id}/issue', stale_issue)[0] == 302
+        assert 'پیش‌نویس پس از نمایش تغییر کرده است'.encode() in request(second_finance, f'/invoices/{precise_id}')[1]
+        subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
+        for version in ('', '0', 'not-a-number'):
+            invalid_issue = urllib.parse.urlencode({'_token': finance_csrf, 'version': version}).encode()
+            assert request(finance, f'/invoices/{precise_id}/issue', invalid_issue)[0] == 302
+            assert 'نسخه پیش‌نویس معتبر نیست'.encode() in request(finance, f'/invoices/{precise_id}')[1]
+        invalid_issue = urllib.parse.urlencode({'_token': finance_csrf, 'version[]': '1'}).encode()
+        assert request(finance, f'/invoices/{precise_id}/issue', invalid_issue)[0] == 302
+        assert 'نسخه پیش‌نویس معتبر نیست'.encode() in request(finance, f'/invoices/{precise_id}')[1]
+        subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
         stale_fields = precise_fields.copy()
         stale_fields.update({'_token': second_csrf, 'version': old_version, 'items[0][unit_price]': '99'})
         assert request(second_finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(stale_fields).encode())[0] == 302
@@ -362,6 +381,7 @@ try:
         subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_draft'], check=True)
         precise_fields['version'] = invoice_version(finance, f'/invoices/{precise_id}')
         assert request(finance, f'/invoices/{precise_id}/update', urllib.parse.urlencode(precise_fields).encode())[0] == 302
+        issue_form = urllib.parse.urlencode({'_token': finance_csrf, 'version': invoice_issue_version(finance, f'/invoices/{precise_id}')}).encode()
         assert request(finance, f'/invoices/{precise_id}/issue', issue_form)[0] == 302
         subprocess.run(['php', 'tests/integration/http_invoice_verify.php', precise_id, 'precise_issued'], check=True)
         create_only = client()
