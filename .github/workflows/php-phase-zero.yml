@@ -138,3 +138,50 @@ jobs:
           exit "$result"
       - name: Test isolated manual private-file restore
         run: python3 tests/integration/private_file_restore.py
+
+  upgrade-mysql:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_disposable_only
+          MYSQL_DATABASE: dayakesht_test_upgrade
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pci_disposable_only"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_DATABASE: dayakesht_test_upgrade
+      DB_USERNAME: root
+      DB_PASSWORD: ci_disposable_only
+      TEST_DB_HOST: 127.0.0.1
+      TEST_DB_PORT: 3306
+      TEST_DB_NAME: dayakesht_test_upgrade
+      TEST_DB_USER: root
+      TEST_DB_PASSWORD: ci_disposable_only
+      ALLOW_DISPOSABLE_DB_TESTS: 'yes'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql, mbstring, dom, xml, zip, gd
+          coverage: none
+      - name: Install locked dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist
+      - name: Create 001-only disposable database and synthetic financial records
+        run: |
+          php tests/integration/upgrade_bootstrap.php
+          php tests/integration/upgrade_mysql.php fixture
+      - name: Run actual migration runner and verify upgrade twice
+        run: |
+          php database/migrate.php
+          php tests/integration/upgrade_mysql.php verify
+          php database/migrate.php
+          php tests/integration/upgrade_mysql.php verify
