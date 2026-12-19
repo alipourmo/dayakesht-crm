@@ -78,6 +78,8 @@ jobs:
         run: node tests/invoice_form_preview.js
       - name: Verify local Lucide icon coverage
         run: python3 tests/lucide_icons.py
+      - name: Verify bundled Peyda font configuration
+        run: python3 tests/peyda_font.py
       - name: Test installer access gate
         run: python3 tests/integration/install_guard_http.py
       - name: Run unit tests

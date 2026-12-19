@@ -1,5 +1,11 @@
 <!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><title><?= e($title) ?></title><style>
 @page{size:A4;margin:12mm}body{font-family:Tahoma,"DejaVu Sans",Arial,sans-serif;color:#172d2a;font-size:11px;line-height:1.8}.sheet{max-width:190mm;margin:auto}.header{display:flex;justify-content:space-between;border-bottom:3px solid #0D4741;padding-bottom:10px;margin-bottom:12px}.brand{color:#0D4741}.brand h1{margin:0;font-size:23px}.brand small{color:#59716c}.doc-title{text-align:left}.doc-title h2{margin:0;font-size:19px;color:#0D4741}.meta{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.box{border:1px solid #d8e2de;border-radius:7px;padding:8px 10px}.box h3{font-size:12px;margin:0 0 5px;color:#0D4741}.row{display:flex;gap:8px}.row span:first-child{color:#667a75;min-width:85px}table{width:100%;border-collapse:collapse;margin:8px 0}th{background:#edf4f1;color:#0D4741}th,td{border:1px solid #d8e2de;padding:5px 6px;text-align:right}td.num,th.num{text-align:center;white-space:nowrap}.totals{width:48%;margin-right:auto}.totals td:last-child{text-align:left;font-weight:bold}.grand{background:#D7FE94;font-size:13px}.footer{margin-top:14px;border-top:1px solid #d8e2de;padding-top:8px}.signatures{display:grid;grid-template-columns:1fr 1fr;gap:50px;margin-top:35px;text-align:center}.muted{color:#667a75}.print-actions{margin:15px auto;max-width:190mm}@media print{.print-actions{display:none}}
+<?php if (empty($pdfMode)): ?>
+@font-face{font-family:Peydafanum;src:url("<?= e(asset('fonts/PEYDAFANUM-REGULAR.ttf')) ?>") format("truetype");font-weight:400;font-display:swap}
+@font-face{font-family:Peydafanum;src:url("<?= e(asset('fonts/PEYDAFANUM-BOLD.ttf')) ?>") format("truetype");font-weight:700;font-display:swap}
+@font-face{font-family:Peydafanum;src:url("<?= e(asset('fonts/PEYDAFANUM-BLACK.ttf')) ?>") format("truetype");font-weight:900;font-display:swap}
+body{font-family:Peydafanum,Tahoma,Arial,sans-serif}
+<?php endif; ?>
 </style></head><body>
 <?php if (empty($pdfMode)): ?><div class="print-actions"><button onclick="window.print()">چاپ</button> <a href="<?= e(url('invoices/'.$invoice['id'])) ?>">بازگشت</a> <small class="muted">برای ذخیره PDF از قابلیت Print to PDF مرورگر یا دکمه PDF در سامانه استفاده کنید.</small></div><?php endif; ?>
 <div class="sheet">
