@@ -76,6 +76,8 @@ jobs:
         run: python3 tests/fixtures/generate_exact_rial_math.py
       - name: Test invoice price preview safety
         run: node tests/invoice_form_preview.js
+      - name: Verify local Lucide icon coverage
+        run: python3 tests/lucide_icons.py
       - name: Test installer access gate
         run: python3 tests/integration/install_guard_http.py
       - name: Run unit tests
