@@ -32,23 +32,31 @@ final class CommissionService
         if (!$matching) {
             return null;
         }
-        $selectedSales = array_sum(array_map(fn($item) => (int) $item['line_total'], $matching));
+        $selectedSales = 0;
+        foreach ($matching as $item) {
+            $selectedSales = ExactRialMath::addRials($selectedSales, (int) $item['line_total']);
+        }
         $invoiceSubtotal = max(1, (int) $invoice['subtotal']);
-        $allocatedInvoiceDiscount = (int) round((int) $invoice['discount_total'] * $selectedSales / $invoiceSubtotal);
+        $allocatedInvoiceDiscount = ExactRialMath::proportion((int) $invoice['discount_total'], $selectedSales, $invoiceSubtotal, 'half_up');
         $basis = max(0, $selectedSales - $allocatedInvoiceDiscount);
-        $cost = (int) round(array_sum(array_map(fn($item) => (float) $item['quantity'] * (int) $item['cost_price'], $matching)));
+        // Historically the sum, not each line, was rounded once. Preserve that
+        // policy while retaining all four quantity decimals through the sum.
+        $cost = ExactRialMath::sumQuantityProducts(array_map(fn($item) => [
+            'quantity' => (string) $item['quantity'], 'rials' => (int) $item['cost_price'],
+        ], $matching), 'half_up');
         $profit = $basis - $cost;
-        $quantity = array_sum(array_map(fn($item) => (float) $item['quantity'], $matching));
+        $quantities = array_map(fn($item) => (string) $item['quantity'], $matching);
+        $quantity = ExactRialMath::sumQuantities($quantities);
         if ($basis < (int) $rule['threshold_amount']) {
             return null;
         }
-        $rate = (float) $rule['rate'];
+        $rate = ExactRialMath::commissionRate((string) $rule['rate']);
         $fixed = (int) $rule['fixed_amount'];
         $amount = match ($rule['calculation_type']) {
-            'percent_sales' => (int) round($basis * $rate / 100),
-            'percent_profit' => (int) round(max(0, $profit) * $rate / 100),
-            'fixed_unit' => (int) round($quantity * $fixed),
-            'hybrid' => (int) round($basis * $rate / 100 + $quantity * $fixed),
+            'percent_sales' => ExactRialMath::percentOfRials($basis, $rate),
+            'percent_profit' => ExactRialMath::percentOfRials(max(0, $profit), $rate),
+            'fixed_unit' => ExactRialMath::commissionFixedOrHybrid($basis, $rate, $quantities, $fixed, false),
+            'hybrid' => ExactRialMath::commissionFixedOrHybrid($basis, $rate, $quantities, $fixed, true),
             default => 0,
         };
         if ($rule['min_amount'] !== null) {
@@ -86,6 +94,7 @@ final class CommissionService
     public function updateEligibilityForInvoice(int $invoiceId): void
     {
         $db = App::db();
+        if (!$db->pdo()->inTransaction()) throw new \LogicException('Commission eligibility update requires a transaction.');
         $calc = $db->one('SELECT * FROM commission_calculations WHERE invoice_id = ? FOR UPDATE', [$invoiceId]);
         if (!$calc || $calc['status'] === 'reversed') {
             return;
@@ -93,10 +102,25 @@ final class CommissionService
         if ($calc['policy'] === 'invoice') {
             $eligible = (int) $calc['accrued_amount'] + (int) $calc['adjusted_amount'];
         } else {
-            $invoice = $db->one('SELECT grand_total FROM invoices WHERE id = ?', [$invoiceId]);
-            $allocated = (int) $db->value('SELECT COALESCE(SUM(CASE WHEN p.method <> "cheque" THEN pa.amount WHEN EXISTS (SELECT 1 FROM checks c WHERE c.payment_id = p.id AND c.status = "cleared") THEN pa.amount ELSE 0 END),0) FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE pa.invoice_id = ? AND p.status = "posted"', [$invoiceId]);
-            $ratio = min(1, $allocated / max(1, (int) $invoice['grand_total']));
-            $eligible = (int) floor((int) $calc['accrued_amount'] * $ratio) + (int) $calc['adjusted_amount'];
+            $invoice = $db->one('SELECT grand_total FROM invoices WHERE id = ? FOR UPDATE', [$invoiceId]);
+            $allocated = 0;
+            $rows = $db->select('SELECT pa.amount, p.id payment_id, p.method FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE pa.invoice_id = ? AND p.status = "posted" FOR UPDATE', [$invoiceId]);
+            foreach ($rows as $row) {
+                $counts = $row['method'] !== 'cheque';
+                if (!$counts) {
+                    // Locking reads see current cheque states rather than the
+                    // snapshot that may predate the latest clearing event.
+                    foreach ($db->select('SELECT status FROM checks WHERE payment_id = ? FOR UPDATE', [$row['payment_id']]) as $check) {
+                        if ($check['status'] === 'cleared') { $counts = true; break; }
+                    }
+                }
+                if ($counts) $allocated = ExactRialMath::addRials($allocated, (int) $row['amount']);
+            }
+            $denominator = max(1, (int) $invoice['grand_total']);
+            // Preserve the existing capped collection ratio and floor policy,
+            // without an intermediate float or an overflowing integer product.
+            $collected = min($denominator, max(0, $allocated));
+            $eligible = ExactRialMath::proportion((int) $calc['accrued_amount'], $collected, $denominator, 'floor') + (int) $calc['adjusted_amount'];
         }
         $eligible = max(0, $eligible);
         $status = $eligible > (int) $calc['paid_amount'] ? 'eligible' : ($eligible > 0 ? 'paid' : 'calculated');
@@ -111,7 +135,10 @@ final class CommissionService
             return;
         }
         $invoice = $db->one('SELECT grand_total, number FROM invoices WHERE id = ?', [$invoiceId]);
-        $amount = min((int) $calc['accrued_amount'] + (int) $calc['adjusted_amount'], (int) round((int) $calc['accrued_amount'] * $creditAmount / max(1, (int) $invoice['grand_total'])));
+        $amount = min(
+            (int) $calc['accrued_amount'] + (int) $calc['adjusted_amount'],
+            ExactRialMath::proportion((int) $calc['accrued_amount'], $creditAmount, max(1, (int) $invoice['grand_total']), 'half_up')
+        );
         if ($amount <= 0) {
             return;
         }

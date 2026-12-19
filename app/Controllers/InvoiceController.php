@@ -4,6 +4,7 @@ namespace Dayakesht\Controllers;
 use Dayakesht\Core\Jalali;
 use Dayakesht\Services\AuditService;
 use Dayakesht\Services\InvoiceService;
+use InvalidArgumentException;
 use Throwable;
 
 final class InvoiceController extends Controller
@@ -36,7 +37,8 @@ final class InvoiceController extends Controller
 
     public function create(): void
     {
-        $this->view('invoices/form', ['title' => 'فاکتور جدید', 'invoice' => null, 'items' => [], 'formData' => $this->formData()]);
+        unset($_SESSION['_old']);
+        $this->view('invoices/form', ['title' => 'فاکتور جدید', 'invoice' => null, 'items' => [], 'formInput' => $this->takeInvoiceFormInput('invoices/create'), 'formData' => $this->formData()]);
     }
 
     public function store(): void
@@ -44,9 +46,10 @@ final class InvoiceController extends Controller
         try {
             $id = (new InvoiceService())->createDraft($this->invoiceData(), $this->invoiceItems());
             (new AuditService())->log('create', 'invoice', $id, null, null, 'ایجاد پیش‌نویس فاکتور');
+            unset($_SESSION['_invoice_form_input']);
             $this->success('پیش‌نویس فاکتور ذخیره شد.', 'invoices/' . $id);
         } catch (Throwable $e) {
-            $this->fail($e->getMessage(), 'invoices/create');
+            $this->invoiceFormFail($e->getMessage(), 'invoices/create');
         }
     }
 
@@ -68,11 +71,13 @@ final class InvoiceController extends Controller
 
     public function edit(int $id): void
     {
+        unset($_SESSION['_old']);
         $invoice = $this->invoice($id);
         if (!$invoice || $invoice['status'] !== 'draft') $this->fail('فقط پیش‌نویس قابل ویرایش است.', 'invoices/' . $id);
         $this->view('invoices/form', [
             'title' => 'ویرایش پیش‌نویس', 'invoice' => $invoice,
             'items' => $this->db()->select('SELECT * FROM invoice_items WHERE invoice_id=? ORDER BY sort_order,id', [$id]),
+            'formInput' => $this->takeInvoiceFormInput('invoices/' . $id . '/edit'),
             'formData' => $this->formData(),
         ]);
     }
@@ -80,18 +85,23 @@ final class InvoiceController extends Controller
     public function update(int $id): void
     {
         try {
-            (new InvoiceService())->updateDraft($id, $this->invoiceData(), $this->invoiceItems());
+            $version = filter_var($_POST['version'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 4294967295]]);
+            if ($version === false) throw new InvalidArgumentException('نسخه پیش‌نویس معتبر نیست؛ آخرین نسخه را باز کنید.');
+            (new InvoiceService())->updateDraft($id, $this->invoiceData(), $this->invoiceItems(), $version);
             (new AuditService())->log('update', 'invoice', $id, null, null, 'ویرایش پیش‌نویس فاکتور');
+            unset($_SESSION['_invoice_form_input']);
             $this->success('پیش‌نویس به‌روزرسانی شد.', 'invoices/' . $id);
         } catch (Throwable $e) {
-            $this->fail($e->getMessage(), 'invoices/' . $id . '/edit');
+            $this->invoiceFormFail($e->getMessage(), 'invoices/' . $id . '/edit');
         }
     }
 
     public function issue(int $id): void
     {
         try {
-            (new InvoiceService())->issue($id);
+            $version = filter_var($_POST['version'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 4294967295]]);
+            if ($version === false) throw new InvalidArgumentException('نسخه پیش‌نویس معتبر نیست؛ آخرین نسخه را باز کنید.');
+            (new InvoiceService())->issue($id, $version);
             (new AuditService())->log('issue', 'invoice', $id, null, null, 'صدور قطعی فاکتور');
             $this->success('فاکتور صادر و سند حسابداری آن ثبت شد.', 'invoices/' . $id);
         } catch (Throwable $e) {
@@ -182,26 +192,86 @@ final class InvoiceController extends Controller
         return [
             'party_id' => (int) ($_POST['party_id'] ?? 0), 'channel' => $_POST['channel'] ?? 'direct',
             'partner_id' => (int) ($_POST['partner_id'] ?? 0) ?: null,
-            'issue_date' => Jalali::parse($_POST['issue_date'] ?? '') ? substr(Jalali::parse($_POST['issue_date']), 0, 10) : today(),
-            'due_date' => Jalali::parse($_POST['due_date'] ?? '') ? substr(Jalali::parse($_POST['due_date']), 0, 10) : null,
-            'discount_total' => to_rial($_POST['discount_total'] ?? 0),
-            'shipping_cost' => to_rial($_POST['shipping_cost'] ?? 0),
-            'other_cost' => to_rial($_POST['other_cost'] ?? 0),
+            'issue_date' => $this->invoiceDate($_POST['issue_date'] ?? '', 'تاریخ فاکتور', true),
+            'due_date' => $this->invoiceDate($_POST['due_date'] ?? '', 'سررسید', false),
+            'discount_total' => $this->invoiceMoney($_POST['discount_total'] ?? '', 'تخفیف کل'),
+            'shipping_cost' => $this->invoiceMoney($_POST['shipping_cost'] ?? '', 'هزینه حمل'),
+            'other_cost' => $this->invoiceMoney($_POST['other_cost'] ?? '', 'سایر هزینه‌ها'),
             'notes' => trim((string) ($_POST['notes'] ?? '')) ?: null,
         ];
+    }
+
+    private function invoiceDate(mixed $value, string $label, bool $required): ?string
+    {
+        if (!is_string($value)) throw new InvalidArgumentException("$label شمسی معتبر نیست.");
+        if (trim($value) === '' && !$required) return null;
+        $parsed = Jalali::parse($value);
+        // MySQL DATE is limited to years 1000–9999. Reject malformed dates,
+        // rather than silently substituting today or dropping the due date.
+        if (!$parsed || !preg_match('/^\d{4}-\d{2}-\d{2} /', $parsed) || (int) substr($parsed, 0, 4) < 1000) {
+            throw new InvalidArgumentException("$label شمسی معتبر نیست.");
+        }
+        return substr($parsed, 0, 10);
+    }
+
+    private function invoiceFormFail(string $message, string $path): never
+    {
+        // Retain only form fields, in their original units; never store CSRF or
+        // treat raw toman/Jalali values as database rials/Gregorian dates.
+        $input = [];
+        foreach (['version', 'party_id', 'channel', 'partner_id', 'issue_date', 'due_date', 'notes', 'discount_total', 'shipping_cost', 'other_cost'] as $key) {
+            $input[$key] = is_string($_POST[$key] ?? null) ? $_POST[$key] : '';
+        }
+        $input['items'] = [];
+        foreach (is_array($_POST['items'] ?? null) ? $_POST['items'] : [] as $row) {
+            $safeRow = [];
+            foreach (['variant_id', 'title', 'quantity', 'unit_price', 'discount'] as $key) {
+                $safeRow[$key] = is_array($row) && is_string($row[$key] ?? null) ? $row[$key] : '';
+            }
+            $input['items'][] = $safeRow;
+        }
+        unset($_SESSION['_old']);
+        $_SESSION['_invoice_form_input'] = ['path' => $path, 'input' => $input];
+        flash('error', $message . ' تغییرات ذخیره نشد؛ اطلاعات فرم را بررسی کنید.');
+        redirect($path);
+    }
+
+    private function takeInvoiceFormInput(string $path): ?array
+    {
+        $saved = $_SESSION['_invoice_form_input'] ?? null;
+        // Consume once, even on a mismatch, so a different invoice cannot
+        // inherit stale data in a later visit or another tab.
+        unset($_SESSION['_invoice_form_input']);
+        if (!is_array($saved) || ($saved['path'] ?? null) !== $path) return null;
+        return $saved['input'];
+    }
+
+    /** Empty optional amounts remain zero; non-empty malformed input never silently becomes zero. */
+    private function invoiceMoney(mixed $value, string $label): int
+    {
+        if (!is_string($value) && !is_int($value)) throw new InvalidArgumentException("مبلغ $label معتبر نیست.");
+        if (trim((string) $value) === '') return 0;
+        $normalized = str_replace(',', '', en_number((string) $value));
+        if ($normalized === '' || !is_numeric($normalized)) throw new InvalidArgumentException("مبلغ $label معتبر نیست.");
+        return to_rial($value);
     }
 
     private function invoiceItems(): array
     {
         $items = [];
-        foreach ($_POST['items'] ?? [] as $item) {
-            if (empty($item['variant_id']) && trim((string) ($item['title'] ?? '')) === '') continue;
+        $input = $_POST['items'] ?? [];
+        if (!is_array($input)) throw new InvalidArgumentException('اقلام فاکتور معتبر نیست.');
+        foreach ($input as $item) {
+            if (!is_array($item) || !is_string($item['title'] ?? '') || !is_string($item['quantity'] ?? '0') || !is_string($item['variant_id'] ?? '')) throw new InvalidArgumentException('اقلام فاکتور معتبر نیست.');
+            if (empty($item['variant_id']) && trim($item['title'] ?? '') === '') continue;
+            $price = $item['unit_price'] ?? '';
+            if (!is_string($price)) throw new InvalidArgumentException('مبلغ قیمت واحد معتبر نیست.');
             $items[] = [
-                'variant_id' => $item['variant_id'] ?: null,
+                'variant_id' => ($item['variant_id'] ?? '') ?: null,
                 'title' => $item['title'] ?? '',
                 'quantity' => en_number($item['quantity'] ?? '0'),
-                'unit_price' => array_key_exists('unit_price', $item) && $item['unit_price'] !== '' ? to_rial($item['unit_price']) : '',
-                'discount' => to_rial($item['discount'] ?? 0),
+                'unit_price' => trim($price) === '' ? '' : $this->invoiceMoney($price, 'قیمت واحد'),
+                'discount' => $this->invoiceMoney($item['discount'] ?? '', 'تخفیف ردیف'),
             ];
         }
         return $items;

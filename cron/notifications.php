@@ -1,4 +1,6 @@
 <?php
 require dirname(__DIR__) . '/bootstrap/cli.php';
-$count = (new \Dayakesht\Services\NotificationService())->generateCheckReminders();
-echo "Created {$count} notifications at " . date('c') . "\n";
+$service = new \Dayakesht\Services\NotificationService();
+$checkCount = $service->generateCheckReminders();
+$followupCount = $service->generateConsultationFollowupReminders();
+echo "Created {$checkCount} check and {$followupCount} consultation follow-up notifications at " . date('c') . "\n";

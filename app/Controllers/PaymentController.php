@@ -2,7 +2,6 @@
 namespace Dayakesht\Controllers;
 
 use Dayakesht\Core\Auth;
-use Dayakesht\Core\Jalali;
 use Dayakesht\Services\AuditService;
 use Dayakesht\Services\InvoiceService;
 use Dayakesht\Services\PaymentService;
@@ -43,37 +42,67 @@ final class PaymentController extends Controller
 
     public function store(): void
     {
-        $type = ($_POST['type'] ?? 'receipt') === 'payment' ? 'payment' : 'receipt';
-        $key = $this->claimRequest('payments.store');
-        if ($key === false) $this->fail('این درخواست قبلاً ثبت شده است؛ از ثبت تراکنش تکراری جلوگیری شد.', 'payments');
+        // This action creates AND posts the payment in one request, so the
+        // create route permission alone is not sufficient for final posting.
+        if (!Auth::can('payments.post')) {
+            http_response_code(403);
+            $this->view('errors/403', ['title' => 'عدم دسترسی']);
+            return;
+        }
+        $requestedType = $_POST['type'] ?? '';
+        $type = $requestedType === 'payment' ? 'payment' : 'receipt';
         try {
-            $service = new PaymentService();
-            $data = [
-                'party_id' => (int) ($_POST['party_id'] ?? 0),
-                'amount' => to_rial($_POST['amount'] ?? 0),
-                'method' => $_POST['method'] ?? 'bank_transfer',
-                'payment_date' => $this->dateTime($_POST['payment_date'] ?? ''),
-                'tracking_number' => $_POST['tracking_number'] ?? null,
-                'notes' => $_POST['notes'] ?? null,
-            ];
-            if ($type === 'receipt') {
-                $allocations = [];
-                foreach ($_POST['allocations'] ?? [] as $invoiceId => $amount) {
-                    if (to_rial($amount) > 0) $allocations[(int) $invoiceId] = to_rial($amount);
+            if (!is_string($requestedType) || !in_array($requestedType, ['receipt', 'payment'], true)) throw new \InvalidArgumentException('نوع تراکنش معتبر نیست.');
+            // Claim, draft, posting, reference and audit form one transaction.
+            // Nested service transactions participate in this outer transaction.
+            $id = $this->db()->transaction(function () use ($type): int {
+                $key = $this->claimRequest('payments.store');
+                if ($key === false) throw new \RuntimeException('این درخواست قبلاً ثبت شده است؛ از ثبت تراکنش تکراری جلوگیری شد.');
+                $service = new PaymentService();
+                $method = $_POST['method'] ?? null;
+                if (!is_string($method) || !in_array($method, ['cash', 'card', 'bank_transfer', 'online', 'cheque', 'other'], true)) throw new \InvalidArgumentException('روش تراکنش معتبر نیست.');
+                $data = [
+                    'party_id' => (int) ($_POST['party_id'] ?? 0),
+                    'amount' => $this->paymentMoney($_POST['amount'] ?? '', 'مبلغ تراکنش', true),
+                    'method' => $method,
+                    'payment_date' => $this->paymentDate($_POST['payment_date'] ?? '', 'تاریخ تراکنش', true) . ' ' . date('H:i:s'),
+                    'tracking_number' => $_POST['tracking_number'] ?? null,
+                    'notes' => $_POST['notes'] ?? null,
+                ];
+                if ($type === 'receipt') {
+                    $allocations = [];
+                    $submittedAllocations = $_POST['allocations'] ?? [];
+                    if (!is_array($submittedAllocations)) throw new \InvalidArgumentException('تخصیص‌ها معتبر نیستند.');
+                    foreach ($submittedAllocations as $invoiceId => $amount) {
+                        $id = filter_var($invoiceId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                        if ($id === false) throw new \InvalidArgumentException('شناسه فاکتور تخصیص معتبر نیست.');
+                        $value = $this->paymentMoney($amount, 'مبلغ تخصیص', false);
+                        if ($value > 0) $allocations[$id] = $value;
+                    }
+                    $id = $service->createReceipt($data, $allocations);
+                } else {
+                    $id = $service->createPayment($data);
                 }
-                $id = $service->createReceipt($data, $allocations);
-            } else {
-                $id = $service->createPayment($data);
-            }
-            $cheque = $_POST['cheque'] ?? [];
-            if (!empty($cheque['issue_date'])) $cheque['issue_date'] = Jalali::parse($cheque['issue_date']);
-            if (!empty($cheque['due_date'])) $cheque['due_date'] = Jalali::parse($cheque['due_date']);
-            $service->post($id, $cheque);
-            $this->db()->update('idempotency_keys', ['response_reference' => (string) $id], 'user_id=? AND request_key=? AND route=?', [Auth::id(), $key, 'payments.store']);
-            (new AuditService())->log('post', $type === 'receipt' ? 'receipt' : 'payment', $id, null, ['amount' => $data['amount'], 'method' => $data['method']], $type === 'receipt' ? 'ثبت و قطعی‌سازی دریافت' : 'ثبت و قطعی‌سازی پرداخت');
+                $cheque = [];
+                if ($method === 'cheque') {
+                    $cheque = $_POST['cheque'] ?? [];
+                    if (!is_array($cheque)) throw new \InvalidArgumentException('اطلاعات چک معتبر نیست.');
+                    foreach (['number', 'sayad_id', 'bank', 'branch', 'drawer', 'payee'] as $field) {
+                        if (isset($cheque[$field]) && !is_string($cheque[$field])) throw new \InvalidArgumentException('اطلاعات چک معتبر نیست.');
+                    }
+                    $cheque['issue_date'] = $this->paymentDate($cheque['issue_date'] ?? '', 'تاریخ صدور چک', false);
+                    $cheque['due_date'] = $this->paymentDate($cheque['due_date'] ?? '', 'سررسید چک', false);
+                }
+                $service->post($id, $cheque);
+                $this->db()->update('idempotency_keys', ['response_reference' => (string) $id], 'user_id=? AND request_key=? AND route=?', [Auth::id(), $key, 'payments.store']);
+                (new AuditService())->log('post', $type === 'receipt' ? 'receipt' : 'payment', $id, null, ['amount' => $data['amount'], 'method' => $data['method']], $type === 'receipt' ? 'ثبت و قطعی‌سازی دریافت' : 'ثبت و قطعی‌سازی پرداخت');
+                return $id;
+            });
             $this->success('تراکنش با موفقیت ثبت و در دفتر حساب قطعی شد.', 'payments/' . $id);
         } catch (Throwable $e) {
-            $this->fail($e->getMessage(), 'payments/create?type=' . $type . '&party_id=' . (int) ($_POST['party_id'] ?? 0));
+            unset($_SESSION['_old']);
+            flash('error', $e->getMessage() . ' پیش از ارسال دوباره وضعیت تراکنش و دفتر را بررسی کنید؛ اطلاعات فرم باید دوباره وارد شود.');
+            redirect('payments/create?type=' . $type . '&party_id=' . (int) ($_POST['party_id'] ?? 0));
         }
     }
 
@@ -100,21 +129,4 @@ final class PaymentController extends Controller
         }
     }
 
-    private function dateTime(string $date): string
-    {
-        $parsed = Jalali::parse($date);
-        return $parsed ? substr($parsed, 0, 10) . ' ' . date('H:i:s') : now();
-    }
-
-    private function claimRequest(string $route): string|false
-    {
-        $key = (string) ($_POST['request_key'] ?? '');
-        if ($key === '') $key = bin2hex(random_bytes(20));
-        try {
-            $this->db()->insert('idempotency_keys', ['user_id' => Auth::id(), 'request_key' => $key, 'route' => $route, 'created_at' => now()]);
-            return $key;
-        } catch (Throwable) {
-            return false;
-        }
-    }
 }

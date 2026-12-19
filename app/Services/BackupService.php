@@ -16,33 +16,53 @@ final class BackupService
     public function create(): string
     {
         $db = App::db();
-        if (!is_dir($this->directory)) {
-            mkdir($this->directory, 0750, true);
+        if (!is_dir($this->directory) && !@mkdir($this->directory, 0750, true) && !is_dir($this->directory)) {
+            throw new RuntimeException('ایجاد پوشه پشتیبان ناموفق بود.');
         }
-        $filename = 'dayakesht-' . date('Ymd-His') . '-' . bin2hex(random_bytes(4)) . '.sql';
+        $filename = 'dayakesht-' . date('Ymd-His') . '-' . bin2hex(random_bytes(16)) . '.sql';
         $path = $this->directory . '/' . $filename;
-        $handle = fopen($path, 'wb');
-        fwrite($handle, "-- DAYAKESHT BACKUP\n-- Created: " . date('c') . "\nSET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\n\n");
-        // SHOW TABLES has a dynamic column name; fetch values robustly.
-        $tables = array_map(fn($row) => array_values($row)[0], $db->select('SHOW TABLES'));
-        foreach ($tables as $table) {
-            $create = $db->one('SHOW CREATE TABLE `' . str_replace('`', '``', $table) . '`');
-            $createSql = array_values($create)[1];
-            fwrite($handle, "DROP TABLE IF EXISTS `$table`;\n$createSql;\n\n");
-            $generated = array_column($db->select("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND GENERATION_EXPRESSION <> ''", [$table]), 'COLUMN_NAME');
-            $stmt = $db->pdo()->query('SELECT * FROM `' . str_replace('`', '``', $table) . '`');
-            while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
-                foreach ($generated as $column) unset($row[$column]);
-                $columns = array_map(fn($column) => '`' . str_replace('`', '``', $column) . '`', array_keys($row));
-                $values = array_map(fn($value) => $value === null ? 'NULL' : $db->pdo()->quote((string) $value), array_values($row));
-                fwrite($handle, 'INSERT INTO `' . $table . '` (' . implode(',', $columns) . ') VALUES (' . implode(',', $values) . ");\n");
+        // An incomplete file never matches files() or the cron retention pattern.
+        $temporary = $this->directory . '/.' . $filename . '.part';
+        $handle = @fopen($temporary, 'xb');
+        if ($handle === false) throw new RuntimeException('ایجاد فایل پشتیبان ناموفق بود.');
+        try {
+            if (!@chmod($temporary, 0640)) throw new RuntimeException('تنظیم دسترسی پشتیبان ناموفق بود.');
+            $writer = new BackupStreamWriter($handle);
+            $writer->write("-- DAYAKESHT BACKUP\n-- Created: " . date('c') . "\nSET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS=0;\n\n");
+            $tables = array_map(fn($row) => array_values($row)[0], $db->select('SHOW TABLES'));
+            foreach ($tables as $table) {
+                $escapedTable = str_replace('`', '``', $table);
+                $create = $db->one('SHOW CREATE TABLE `' . $escapedTable . '`');
+                if (!$create) throw new RuntimeException('خواندن ساختار جدول برای پشتیبان ناموفق بود.');
+                $createSql = array_values($create)[1];
+                $writer->write("DROP TABLE IF EXISTS `$escapedTable`;\n$createSql;\n\n");
+                $generated = array_column($db->select("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND GENERATION_EXPRESSION <> ''", [$table]), 'COLUMN_NAME');
+                $stmt = $db->pdo()->query('SELECT * FROM `' . $escapedTable . '`');
+                while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
+                    foreach ($generated as $column) unset($row[$column]);
+                    $columns = array_map(fn($column) => '`' . str_replace('`', '``', $column) . '`', array_keys($row));
+                    $values = array_map(function ($value) use ($db) {
+                        if ($value === null) return 'NULL';
+                        $quoted = $db->pdo()->quote((string) $value);
+                        if ($quoted === false) throw new RuntimeException('آماده‌سازی مقدار برای پشتیبان ناموفق بود.');
+                        return $quoted;
+                    }, array_values($row));
+                    $writer->write('INSERT INTO `' . $escapedTable . '` (' . implode(',', $columns) . ') VALUES (' . implode(',', $values) . ");\n");
+                }
+                $writer->write("\n");
             }
-            fwrite($handle, "\n");
+            $writer->write("SET FOREIGN_KEY_CHECKS=1;\n");
+            $writer->flush();
+            $closed = fclose($handle);
+            $handle = null;
+            if (!$closed) throw new RuntimeException('بستن فایل پشتیبان ناموفق بود.');
+            if (file_exists($path) || is_link($path) || !@rename($temporary, $path)) throw new RuntimeException('نهایی‌سازی فایل پشتیبان ناموفق بود.');
+            return $path;
+        } catch (\Throwable $e) {
+            if (is_resource($handle)) @fclose($handle);
+            if (is_file($temporary)) @unlink($temporary);
+            throw $e;
         }
-        fwrite($handle, "SET FOREIGN_KEY_CHECKS=1;\n");
-        fclose($handle);
-        chmod($path, 0640);
-        return $path;
     }
 
     public function restore(string $path, string $confirmation): string
@@ -55,36 +75,66 @@ final class BackupService
         if (!$real || !$allowed || !str_starts_with($real, $allowed . DIRECTORY_SEPARATOR) || !is_file($real)) {
             throw new RuntimeException('فایل پشتیبان معتبر نیست.');
         }
-        $contents = file_get_contents($real);
+        $contents = @file_get_contents($real);
+        if ($contents === false) throw new RuntimeException('خواندن فایل پشتیبان ناموفق بود.');
         if (!str_contains($contents, '-- DAYAKESHT BACKUP')) {
             throw new RuntimeException('امضای فایل پشتیبان دایا‌کشت یافت نشد.');
         }
         $preRestore = $this->create();
         $db = App::db();
-        $db->pdo()->exec('SET FOREIGN_KEY_CHECKS=0');
-        foreach ($this->splitSql($contents) as $statement) {
-            if (trim($statement) !== '') {
-                $db->pdo()->exec($statement);
+        $previousChecks = (int) $db->value('SELECT @@SESSION.FOREIGN_KEY_CHECKS');
+        $failure = null;
+        try {
+            $db->pdo()->exec('SET SESSION FOREIGN_KEY_CHECKS=0');
+            foreach ($this->splitSql($contents) as $statement) {
+                if (trim($statement) !== '') {
+                    $db->pdo()->exec($statement);
+                }
             }
+        } catch (\Throwable $e) {
+            $failure = $e;
         }
-        $db->pdo()->exec('SET FOREIGN_KEY_CHECKS=1');
+        // A dump may change this session variable itself. Restore the original
+        // setting on success and failure; SQL DDL is not transactional in MySQL.
+        try {
+            $db->pdo()->exec('SET SESSION FOREIGN_KEY_CHECKS=' . ($previousChecks === 1 ? '1' : '0'));
+        } catch (\Throwable $e) {
+            throw new RuntimeException('بازیابی ممکن است ناقص باشد و وضعیت کنترل کلید خارجی اتصال بازنشانی نشد. نسخه پیش از بازیابی: ' . basename($preRestore), 0, $e);
+        }
+        if ($failure !== null) {
+            throw new RuntimeException('بازیابی ناموفق بود و ممکن است بخشی از داده‌ها تغییر کرده باشد؛ نسخه پیش از بازیابی: ' . basename($preRestore), 0, $failure);
+        }
         return $preRestore;
     }
 
     public function files(): array
     {
-        $files = glob($this->directory . '/dayakesht-*.sql') ?: [];
+        $files = [];
+        foreach (glob($this->directory . '/dayakesht-*.sql') ?: [] as $candidate) {
+            try {
+                $files[] = $this->pathFor(basename($candidate));
+            } catch (RuntimeException $e) {
+                // Ignore unexpected files and symlinks, including for cron retention.
+            }
+        }
         usort($files, fn($a, $b) => filemtime($b) <=> filemtime($a));
         return $files;
     }
 
     public function pathFor(string $basename): string
     {
-        $path = $this->directory . '/' . basename($basename);
-        if (!is_file($path)) {
-            throw new RuntimeException('فایل یافت نشد.');
+        // Only named backup files directly in exports are downloadable or
+        // eligible as server-side restore sources. Never normalize traversal.
+        if (!preg_match('/\Adayakesht-[A-Za-z0-9_-]+\.sql\z/D', $basename)) {
+            throw new RuntimeException('فایل پشتیبان معتبر نیست.');
         }
-        return $path;
+        $directory = realpath($this->directory);
+        $path = $this->directory . '/' . $basename;
+        $real = realpath($path);
+        if ($directory === false || $real === false || is_link($path) || dirname($real) !== $directory || !is_file($real)) {
+            throw new RuntimeException('فایل پشتیبان معتبر نیست.');
+        }
+        return $real;
     }
 
     private function splitSql(string $sql): array

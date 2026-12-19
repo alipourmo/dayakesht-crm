@@ -6,6 +6,7 @@ use Dayakesht\Controllers\AuthController;
 use Dayakesht\Controllers\BackupController;
 use Dayakesht\Controllers\CheckController;
 use Dayakesht\Controllers\CommissionController;
+use Dayakesht\Controllers\ConsultationController;
 use Dayakesht\Controllers\DashboardController;
 use Dayakesht\Controllers\ExpenseController;
 use Dayakesht\Controllers\FarmController;
@@ -43,6 +44,30 @@ $router->get('/farms/{id}', [FarmController::class, 'show'], 'farms.view');
 $router->get('/farms/{id}/edit', [FarmController::class, 'edit'], 'farms.manage');
 $router->post('/farms/{id}/update', [FarmController::class, 'update'], 'farms.manage');
 $router->post('/farms/{id}/activities', [FarmController::class, 'addActivity'], 'farms.manage');
+
+// پرونده مشاوره؛ دسترسی‌ها مستقل از مزارع و اسناد مالی است.
+$router->get('/consultations', [ConsultationController::class, 'index'], 'consultations.view');
+$router->get('/consultations/create', [ConsultationController::class, 'create'], 'consultations.create');
+$router->get('/consultations/followups', [ConsultationController::class, 'myFollowups'], 'consultations.view');
+$router->get('/consultations/followups/manage', [ConsultationController::class, 'followupsIndex'], 'consultations.view');
+$router->get('/consultations/laboratory-requests', [ConsultationController::class, 'laboratoryRequests'], 'consultations.view');
+$router->get('/consultations/samples', [ConsultationController::class, 'samplesIndex'], 'consultations.view');
+$router->post('/consultations', [ConsultationController::class, 'store'], 'consultations.create');
+$router->get('/consultations/{id}', [ConsultationController::class, 'show'], 'consultations.view');
+$router->post('/consultations/{id}/status', [ConsultationController::class, 'changeStatus'], 'consultations.manage_status');
+$router->post('/consultations/{id}/assign', [ConsultationController::class, 'assign'], 'consultations.assign');
+$router->post('/consultations/{id}/notes', [ConsultationController::class, 'addNote'], 'consultations.edit');
+$router->post('/consultations/{id}/update', [ConsultationController::class, 'updateDetails'], 'consultations.update');
+$router->post('/consultations/{id}/attachments', [ConsultationController::class, 'uploadAttachment'], 'consultations.upload');
+$router->post('/consultations/{id}/samples', [ConsultationController::class, 'createSample'], 'samples.create');
+$router->post('/consultations/{id}/lab-requests', [ConsultationController::class, 'createLabRequest'], 'lab_requests.create');
+$router->post('/consultations/{id}/lab-results', [ConsultationController::class, 'createLabResult'], 'lab_results.create');
+$router->post('/consultations/{id}/lab-results/{result}/attachments', [ConsultationController::class, 'uploadLabResultAttachment'], 'lab_results.upload');
+$router->post('/consultations/{id}/lab-results/{result}/review', [ConsultationController::class, 'reviewLabResult'], 'lab_results.review');
+$router->post('/consultations/{id}/lab-deliveries', [ConsultationController::class, 'createLabDelivery'], 'lab_deliveries.create');
+$router->post('/consultations/{id}/lab-delivery-corrections', [ConsultationController::class, 'correctLabDelivery'], 'lab_deliveries.correct');
+$router->post('/consultations/{id}/followups', [ConsultationController::class, 'createFollowup'], 'consultations.manage_followups');
+$router->post('/consultations/{id}/followups/{followup}', [ConsultationController::class, 'finishFollowup'], 'consultations.manage_followups');
 
 // محصولات
 $router->get('/products', [ProductController::class, 'index'], 'products.view');

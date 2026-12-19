@@ -64,12 +64,16 @@ final class Database
 
     public function update(string $table, array $data, string $where, array $params = []): int
     {
+        // Callers use positional placeholders in WHERE. PDO native prepares do
+        // not allow them to be mixed with named placeholders in SET.
+        if ($data === [] || !array_is_list($params)) {
+            throw new \InvalidArgumentException('Update requires values and positional WHERE parameters.');
+        }
         $sets = [];
         foreach (array_keys($data) as $column) {
-            $sets[] = "`$column` = :set_$column";
-            $params["set_$column"] = $data[$column];
+            $sets[] = "`$column` = ?";
         }
-        return $this->execute("UPDATE `$table` SET " . implode(', ', $sets) . " WHERE $where", $params);
+        return $this->execute("UPDATE `$table` SET " . implode(', ', $sets) . " WHERE $where", array_merge(array_values($data), $params));
     }
 
     public function transaction(callable $callback): mixed
@@ -83,7 +87,10 @@ final class Database
             $this->pdo->commit();
             return $result;
         } catch (\Throwable $e) {
-            $this->pdo->rollBack();
+            // InnoDB may already have rolled back the entire transaction after
+            // a deadlock. Do not replace the original failure with a second
+            // "no active transaction" exception.
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
             throw $e;
         }
     }

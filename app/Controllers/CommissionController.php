@@ -45,7 +45,8 @@ final class CommissionController extends Controller
 
     public function storeRule(): void
     {
-        $data = $this->ruleData();
+        try { $data = $this->ruleData(); }
+        catch (\InvalidArgumentException|\OverflowException $e) { $this->fail($e->getMessage(), 'commissions/rules'); }
         $id = $this->db()->insert('commission_rules', $data + ['created_by' => \Dayakesht\Core\Auth::id(), 'created_at' => now()]);
         (new AuditService())->log('create', 'commission_rule', $id, null, $data, 'ایجاد قاعده پورسانت');
         $this->success('قاعده پورسانت ذخیره شد.', 'commissions/rules');
@@ -53,7 +54,8 @@ final class CommissionController extends Controller
 
     public function updateRule(int $id): void
     {
-        $data = $this->ruleData();
+        try { $data = $this->ruleData(); }
+        catch (\InvalidArgumentException|\OverflowException $e) { $this->fail($e->getMessage(), 'commissions/rules'); }
         $old = $this->db()->one('SELECT * FROM commission_rules WHERE id=?', [$id]);
         $this->db()->update('commission_rules', $data + ['updated_at' => now()], 'id=?', [$id]);
         (new AuditService())->log('update', 'commission_rule', $id, $old, $data, 'ویرایش قاعده پورسانت');
@@ -95,11 +97,13 @@ final class CommissionController extends Controller
         $name = trim((string) ($_POST['name'] ?? ''));
         $type = $_POST['calculation_type'] ?? 'percent_sales';
         if ($name === '') $this->fail('نام قاعده الزامی است.', 'commissions/rules');
+        $fixed = to_rial($_POST['fixed_amount'] ?? 0);
+        if ($fixed < 0) throw new \InvalidArgumentException('مبلغ ثابت پورسانت نمی‌تواند منفی باشد.');
         return [
             'name' => $name, 'partner_id' => $_POST['partner_id'] ?: null, 'product_id' => $_POST['product_id'] ?: null,
             'category_id' => $_POST['category_id'] ?: null, 'channel' => $_POST['channel'] ?: null,
-            'calculation_type' => $type, 'rate' => (float) en_number($_POST['rate'] ?? 0),
-            'fixed_amount' => to_rial($_POST['fixed_amount'] ?? 0),
+            'calculation_type' => $type, 'rate' => \Dayakesht\Services\ExactRialMath::commissionRate(en_number((string) ($_POST['rate'] ?? '0'))),
+            'fixed_amount' => $fixed,
             'min_amount' => $_POST['min_amount'] !== '' ? to_rial($_POST['min_amount']) : null,
             'max_amount' => $_POST['max_amount'] !== '' ? to_rial($_POST['max_amount']) : null,
             'threshold_amount' => to_rial($_POST['threshold_amount'] ?? 0), 'priority' => (int) en_number($_POST['priority'] ?? 100),

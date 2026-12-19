@@ -8,7 +8,7 @@ final class NotificationController extends Controller
 {
     public function index(): void
     {
-        $notifications = $this->db()->select('SELECT n.*, nr.read_at FROM notification_recipients nr JOIN notifications n ON n.id=nr.notification_id WHERE nr.user_id=? ORDER BY n.id DESC LIMIT 200', [Auth::id()]);
+        $notifications = (new NotificationService())->forUser((int) Auth::id());
         $this->view('notifications/index', ['title' => 'اعلان‌ها و یادآوری‌ها', 'notifications' => $notifications]);
     }
 

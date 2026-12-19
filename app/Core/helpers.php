@@ -82,14 +82,22 @@ function en_number(string $value): string
 
 function money(int|string|null $rials, bool $withUnit = true): string
 {
-    $toman = intdiv((int) $rials, 10);
-    $formatted = number_format($toman, 0, '.', '،');
+    // Format the integer digits as strings: number_format converts to float and
+    // would lose precision for large balances.
+    $parts = explode('.', money_input($rials), 2);
+    $formatted = preg_replace('/\B(?=(?:\d{3})+(?!\d))/', '،', $parts[0]);
+    if (isset($parts[1])) $formatted .= '.' . $parts[1];
     return $withUnit ? $formatted . ' تومان' : $formatted;
 }
 
 function money_input(int|string|null $rials): string
 {
-    return (string) intdiv((int) $rials, 10);
+    $value = (string) (int) ($rials ?? 0);
+    $negative = str_starts_with($value, '-');
+    $digits = $negative ? substr($value, 1) : $value;
+    $whole = strlen($digits) > 1 ? substr($digits, 0, -1) : '0';
+    $fraction = substr($digits, -1);
+    return ($negative ? '-' : '') . $whole . ($fraction === '0' ? '' : '.' . $fraction);
 }
 
 function to_rial(mixed $toman): int
@@ -99,7 +107,9 @@ function to_rial(mixed $toman): int
     if ($normalized === '' || !is_numeric($normalized)) {
         return 0;
     }
-    return (int) round(((float) $normalized) * 10);
+    // Preserve the existing half-away-from-zero rule without a float round-trip.
+    // Overflow is rejected rather than silently producing a wrong ledger amount.
+    return \Dayakesht\Services\ExactRialMath::tomanToRialsRounded($normalized);
 }
 
 function jalali_date(?string $dateTime, bool $withTime = false): string

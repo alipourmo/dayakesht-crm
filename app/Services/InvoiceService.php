@@ -17,18 +17,24 @@ final class InvoiceService
         $subtotal = 0;
         $costTotal = 0;
         foreach ($items as &$item) {
-            $quantity = (float) $item['quantity'];
-            if ($quantity <= 0) {
+            $quantity = en_number((string) ($item['quantity'] ?? ''));
+            if ($quantity === '' || !preg_match('/[1-9]/', $quantity)) {
                 throw new InvalidArgumentException('تعداد اقلام فاکتور باید بیشتر از صفر باشد.');
             }
-            $gross = (int) round($quantity * (int) $item['unit_price']);
+            $unitPrice = (int) $item['unit_price'];
+            $costPrice = (int) ($item['cost_price'] ?? 0);
+            if ($unitPrice < 0 || $costPrice < 0) throw new InvalidArgumentException('مبلغ ردیف نمی‌تواند منفی باشد.');
+            // Quantities remain decimal strings, matching DECIMAL(18,4); the
+            // legacy positive-value rounding rule was PHP's half-up per line.
+            $gross = ExactRialMath::quantityTimesRials($quantity, $unitPrice, 'half_up');
             $discount = (int) ($item['discount'] ?? 0);
             if ($discount < 0 || $discount > $gross) {
                 throw new InvalidArgumentException('تخفیف ردیف فاکتور نامعتبر است.');
             }
+            $item['quantity'] = $quantity;
             $item['line_total'] = $gross - $discount;
-            $subtotal += $item['line_total'];
-            $costTotal += (int) round($quantity * (int) ($item['cost_price'] ?? 0));
+            $subtotal = ExactRialMath::addRials($subtotal, $item['line_total']);
+            $costTotal = ExactRialMath::addRials($costTotal, ExactRialMath::quantityTimesRials($quantity, $costPrice, 'half_up'));
         }
         unset($item);
         if ($invoiceDiscount < 0 || $invoiceDiscount > $subtotal) {
@@ -37,7 +43,7 @@ final class InvoiceService
         if ($shipping < 0 || $other < 0) {
             throw new InvalidArgumentException('هزینه فاکتور نمی‌تواند منفی باشد.');
         }
-        $grand = $subtotal - $invoiceDiscount + $shipping + $other;
+        $grand = ExactRialMath::addRials(ExactRialMath::addRials($subtotal - $invoiceDiscount, $shipping), $other);
         if ($grand <= 0) {
             throw new InvalidArgumentException('مبلغ نهایی فاکتور باید بیشتر از صفر باشد.');
         }
@@ -66,13 +72,16 @@ final class InvoiceService
         });
     }
 
-    public function updateDraft(int $invoiceId, array $data, array $items): void
+    public function updateDraft(int $invoiceId, array $data, array $items, int $expectedVersion): void
     {
         $db = App::db();
-        $db->transaction(function () use ($db, $invoiceId, $data, $items) {
+        $db->transaction(function () use ($db, $invoiceId, $data, $items, $expectedVersion) {
             $invoice = $db->one('SELECT * FROM invoices WHERE id = ? FOR UPDATE', [$invoiceId]);
             if (!$invoice || $invoice['status'] !== 'draft') {
                 throw new RuntimeException('فقط پیش‌نویس فاکتور قابل ویرایش است.');
+            }
+            if ($expectedVersion < 1 || (int) $invoice['version'] !== $expectedVersion) {
+                throw new RuntimeException('پیش‌نویس در نشست دیگری تغییر کرده است؛ ابتدا آخرین نسخه را بازبینی کنید.');
             }
             $this->assertParty($data['party_id'], $data['partner_id'] ?? null);
             $prepared = $this->prepareItems($items, (int) $data['party_id'], $data['issue_date'] ?? today());
@@ -90,13 +99,16 @@ final class InvoiceService
         });
     }
 
-    public function issue(int $invoiceId): void
+    public function issue(int $invoiceId, int $expectedVersion): void
     {
         $db = App::db();
-        $db->transaction(function () use ($db, $invoiceId) {
+        $db->transaction(function () use ($db, $invoiceId, $expectedVersion) {
             $invoice = $db->one('SELECT * FROM invoices WHERE id = ? FOR UPDATE', [$invoiceId]);
             if (!$invoice || $invoice['status'] !== 'draft') {
                 throw new RuntimeException('فقط پیش‌نویس قابل صدور است.');
+            }
+            if ($expectedVersion < 1 || (int) $invoice['version'] !== $expectedVersion) {
+                throw new RuntimeException('پیش‌نویس پس از نمایش تغییر کرده است؛ آخرین نسخه را پیش از صدور بازبینی کنید.');
             }
             $items = $db->select('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY sort_order, id', [$invoiceId]);
             if (!$items) {
@@ -110,6 +122,16 @@ final class InvoiceService
             }
             unset($item);
             $calc = $this->calculate($items, (int) $invoice['discount_total'], (int) $invoice['shipping_cost'], (int) $invoice['other_cost']);
+            // Old drafts may have been calculated with floating-point rounding or
+            // a quantity later rounded by the database. Never silently issue a
+            // different sales amount; require an explicit review and resave.
+            $draftChanged = $calc['subtotal'] !== (int) $invoice['subtotal'] || $calc['grand'] !== (int) $invoice['grand_total'];
+            foreach ($items as $index => $storedItem) {
+                if ($calc['items'][$index]['line_total'] !== (int) $storedItem['line_total']) $draftChanged = true;
+            }
+            if ($draftChanged) {
+                throw new RuntimeException('جمع پیش‌نویس با محاسبه دقیق متفاوت است؛ پیش‌نویس را بازبینی و دوباره ذخیره کنید.');
+            }
             $db->execute('DELETE FROM invoice_items WHERE invoice_id = ?', [$invoiceId]);
             $this->replaceItems($invoiceId, $calc['items']);
             $number = (new SequenceService())->next('invoice', $issueDate);
@@ -142,7 +164,10 @@ final class InvoiceService
             if (!$invoice || !in_array($invoice['status'], ['issued','partial','paid'], true)) {
                 throw new RuntimeException('این فاکتور قابل لغو نیست.');
             }
-            $amounts = $this->amounts($invoiceId);
+            // A surrounding REPEATABLE READ transaction may have an older
+            // snapshot than the invoice lock. Cancellation must see current
+            // committed receipts and credit notes before reversing the ledger.
+            $amounts = $this->amounts($invoiceId, true);
             if ($amounts['allocated'] > 0) {
                 throw new RuntimeException('فاکتور دارای دریافت است؛ ابتدا دریافت‌ها را با سند اصلاحی برگردانید.');
             }
@@ -164,7 +189,7 @@ final class InvoiceService
             if (!$invoice || !in_array($invoice['status'], ['issued','partial','paid'], true)) {
                 throw new RuntimeException('برای این فاکتور نمی‌توان سند اصلاحی ثبت کرد.');
             }
-            $amounts = $this->amounts($invoiceId);
+            $amounts = $this->amounts($invoiceId, true);
             $remainingCreditable = (int) $invoice['grand_total'] - $amounts['credited'];
             if ($amount <= 0 || $amount > $remainingCreditable) {
                 throw new InvalidArgumentException('مبلغ سند اصلاحی نباید از مبلغ قابل اصلاح فاکتور بیشتر باشد.');
@@ -184,12 +209,26 @@ final class InvoiceService
         });
     }
 
-    public function amounts(int $invoiceId): array
+    public function amounts(int $invoiceId, bool $current = false): array
     {
         $db = App::db();
-        $invoice = $db->one('SELECT grand_total, status FROM invoices WHERE id = ?', [$invoiceId]);
-        $allocated = (int) $db->value('SELECT COALESCE(SUM(pa.amount),0) FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE pa.invoice_id = ? AND p.status = "posted"', [$invoiceId]);
-        $credited = (int) $db->value('SELECT COALESCE(SUM(amount),0) FROM credit_notes WHERE invoice_id = ?', [$invoiceId]);
+        if ($current && !$db->pdo()->inTransaction()) throw new \LogicException('Current financial balance requires a transaction.');
+        $invoice = $db->one('SELECT grand_total, status FROM invoices WHERE id = ?' . ($current ? ' FOR UPDATE' : ''), [$invoiceId]);
+        if ($current) {
+            // InnoDB consistent reads can retain a snapshot older than the invoice
+            // lock. Locking reads observe committed allocations and credits now.
+            $allocated = 0;
+            foreach ($db->select('SELECT pa.amount FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE pa.invoice_id = ? AND p.status = "posted" FOR UPDATE', [$invoiceId]) as $row) {
+                $allocated = ExactRialMath::addRials($allocated, (int) $row['amount']);
+            }
+            $credited = 0;
+            foreach ($db->select('SELECT amount FROM credit_notes WHERE invoice_id = ? FOR UPDATE', [$invoiceId]) as $row) {
+                $credited = ExactRialMath::addRials($credited, (int) $row['amount']);
+            }
+        } else {
+            $allocated = (int) $db->value('SELECT COALESCE(SUM(pa.amount),0) FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id WHERE pa.invoice_id = ? AND p.status = "posted"', [$invoiceId]);
+            $credited = (int) $db->value('SELECT COALESCE(SUM(amount),0) FROM credit_notes WHERE invoice_id = ?', [$invoiceId]);
+        }
         $grand = (int) ($invoice['grand_total'] ?? 0);
         return ['grand' => $grand, 'allocated' => $allocated, 'credited' => $credited, 'due' => max(0, $grand - $allocated - $credited)];
     }
@@ -197,11 +236,12 @@ final class InvoiceService
     public function refreshStatus(int $invoiceId): void
     {
         $db = App::db();
-        $invoice = $db->one('SELECT status FROM invoices WHERE id = ?', [$invoiceId]);
+        if (!$db->pdo()->inTransaction()) throw new \LogicException('Invoice status update requires a transaction.');
+        $invoice = $db->one('SELECT status FROM invoices WHERE id = ? FOR UPDATE', [$invoiceId]);
         if (!$invoice || in_array($invoice['status'], ['draft','cancelled'], true)) {
             return;
         }
-        $amounts = $this->amounts($invoiceId);
+        $amounts = $this->amounts($invoiceId, true);
         $status = $amounts['due'] === 0 ? 'paid' : (($amounts['allocated'] > 0 || $amounts['credited'] > 0) ? 'partial' : 'issued');
         if ($status !== $invoice['status']) {
             $db->update('invoices', ['status' => $status, 'updated_at' => now()], 'id = ?', [$invoiceId]);
@@ -251,7 +291,7 @@ final class InvoiceService
                     throw new InvalidArgumentException('بسته‌بندی محصول معتبر نیست.');
                 }
             }
-            $quantity = (float) en_number((string) ($item['quantity'] ?? 0));
+            $quantity = en_number((string) ($item['quantity'] ?? ''));
             $unitPrice = array_key_exists('unit_price', $item) && $item['unit_price'] !== '' ? (int) $item['unit_price'] : ($variant ? $this->effectivePrice((int) $variant['id'], $partyId, $date) : 0);
             $prepared[] = [
                 'variant_id' => $variant['id'] ?? null,
